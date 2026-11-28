@@ -7,6 +7,7 @@ import { fetchAll } from '@/lib/supabase/fetch-all';
 import { lowPackages } from '@/lib/packages-db';
 import { waUrl } from '@/lib/phone';
 import { currentPeriod, dateLong, isoWeekday, formatMoney, formatTotals, moneyCurrency, time, todayISO, fullName, periodLabel, addDays, absenceStreaks } from '@/lib/format';
+import { lessonPath } from '@/lib/lessons';
 import { slotOccursOn } from '@/lib/schedule';
 
 export const metadata = { title: 'Pregled' };
@@ -28,7 +29,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       .eq('weekday', isoWeekday(today))
       .eq('groups.active', true)
       .order('start_time'),
-    supabase.from('sessions').select('group_id, start_time, status').eq('org_id', ctx.org.id).eq('date', today),
+    supabase.from('sessions').select('id, group_id, start_time, end_time, status, makeup_for, makeup_student_id, groups(name, color), students!sessions_makeup_student_id_fkey(first_name, last_name)').eq('org_id', ctx.org.id).eq('date', today),
     ctx.isOwner ? supabase.from('students').select('id', { count: 'exact', head: true }).eq('org_id', ctx.org.id).eq('active', true) : Promise.resolve({ count: 0 }),
     supabase.from('groups').select('id', { count: 'exact', head: true }).eq('org_id', ctx.org.id).eq('active', true),
     ctx.isOwner ? supabase.from('rooms').select('id', { count: 'exact', head: true }).eq('org_id', ctx.org.id) : Promise.resolve({ count: 0 }),
@@ -43,17 +44,20 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   ]);
   const attRows = recentAtt.filter((r) => r.students?.active).map((r) => ({ ...r, date: r.sessions.date }));
   const streaks = absenceStreaks(attRows).slice(0, 8);
-  const { data: mk } = await supabase.from('sessions').select('id, date, start_time, status, makeup_for, group_id, groups(name)').eq('org_id', ctx.org.id).or(`and(status.eq.cancelled,date.gte.${addDays(today, -60)}),and(status.eq.planned,date.gte.${today})`).order('date');
-  type MK = { id: string; date: string; start_time: string; status: string; makeup_for: string | null; group_id: string; groups: { name: string } | null };
+  const { data: mk } = await supabase.from('sessions').select('id, date, start_time, status, makeup_for, makeup_student_id, group_id, groups(name), students!sessions_makeup_student_id_fkey(first_name, last_name)').eq('org_id', ctx.org.id).or(`and(status.eq.cancelled,date.gte.${addDays(today, -60)}),and(status.eq.planned,date.gte.${today})`).order('date');
+  type MK = { id: string; date: string; start_time: string; status: string; makeup_for: string | null; makeup_student_id: string | null; group_id: string; groups: { name: string } | null; students: { first_name: string; last_name: string } | null };
   const mkList = (mk ?? []) as unknown as MK[];
-  const { data: mkFor } = await supabase.from('sessions').select('makeup_for').eq('org_id', ctx.org.id).not('makeup_for', 'is', null);
+  const { data: mkFor } = await supabase.from('sessions').select('makeup_for').eq('org_id', ctx.org.id).not('makeup_for', 'is', null).is('makeup_student_id', null);
   const covered = new Set((mkFor ?? []).map((m) => m.makeup_for));
-  const needMakeup = mkList.filter((m) => m.status === 'cancelled' && !covered.has(m.id));
+  const needMakeup = mkList.filter((m) => m.status === 'cancelled' && !m.makeup_student_id && !covered.has(m.id));
   const plannedMakeups = mkList.filter((m) => m.status === 'planned');
 
   type S = { start_time: string; end_time: string; recurrence: string | null; anchor_date: string | null; rooms: { name: string } | null; groups: { id: string; name: string; color: string; group_members: { student_id: string }[] } };
   const todays = ((slots ?? []) as unknown as S[]).filter((s) => slotOccursOn(today, { ...s, weekday: isoWeekday(today) }));
-  const done = new Set((sessions ?? []).filter((s) => s.status !== 'planned').map((s) => `${s.group_id}:${s.start_time.slice(0, 5)}`));
+  type TodaySe = { id: string; group_id: string; start_time: string; end_time: string | null; status: string; makeup_for: string | null; makeup_student_id: string | null; groups: { name: string; color: string } | null; students: { first_name: string; last_name: string } | null };
+  const todaySessions = (sessions ?? []) as unknown as TodaySe[];
+  const done = new Set(todaySessions.filter((s) => s.status !== 'planned' && !s.makeup_student_id).map((s) => `${s.group_id}:${s.start_time.slice(0, 5)}`));
+  const todayExtra = todaySessions.filter((s) => s.groups && (s.makeup_student_id || !todays.some((slot) => slot.groups.id === s.group_id && time(slot.start_time) === time(s.start_time))));
   const charges = overdueOrCurrent.filter((c) => c.period === period);
   const expected = charges.reduce((a, c) => a + Number(c.amount), 0);
   const late = overdueOrCurrent.filter((c) => c.due_date && c.due_date < today && c.payments.reduce((x, p) => x + Number(p.amount), 0) < Number(c.amount));
@@ -139,7 +143,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             ))}
             {plannedMakeups.slice(0, 6).map((m) => (
               <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                <div className="min-w-0"><div className="truncate font-bold text-ink">{m.groups?.name}</div><div className="text-[12px] font-semibold text-mut">Nadoknada {dateLong(m.date)} u {time(m.start_time)}</div></div>
+                <div className="min-w-0"><div className="truncate font-bold text-ink">{m.groups?.name}{m.students ? ` · ${fullName(m.students)}` : ''}</div><div className="text-[12px] font-semibold text-mut">{m.makeup_student_id ? (m.makeup_for ? 'Nadoknada' : 'Dodatni čas') : 'Nadoknada'} {dateLong(m.date)} u {time(m.start_time)}</div></div>
                 <Badge>zakazano</Badge>
               </li>
             ))}
@@ -171,7 +175,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <Card title="Današnji časovi" actions={<Link href="/prisustvo" className="text-[13px] font-bold text-brand">Prisustvo →</Link>}>
-          {todays.length === 0 ? (
+          {todays.length === 0 && todayExtra.length === 0 ? (
             <p className="text-[15px] font-semibold text-mut">Danas nema časova po rasporedu.</p>
           ) : (
             <ul className="flex flex-col gap-2">
@@ -188,6 +192,15 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   </li>
                 );
               })}
+              {todayExtra.map((s) => (
+                <li key={s.id}>
+                  <Link href={lessonPath(s.group_id, today, s.start_time, s.makeup_student_id)} className="flex items-center gap-3 rounded-xl bg-soft px-3 py-2.5 hover:bg-soft-2" style={{ borderLeft: `4px solid ${s.groups?.color ?? '#5B2A86'}` }}>
+                    <span className="w-12 text-[15px] font-extrabold tabular-nums">{time(s.start_time)}</span>
+                    <span className="min-w-0 flex-1 truncate font-bold text-ink">{s.groups?.name}{s.students ? ` · ${fullName(s.students)}` : ''}</span>
+                    <Badge tone="soft">{s.makeup_student_id ? (s.makeup_for ? 'Nadoknada' : 'Dodatni') : s.makeup_for ? 'Nadoknada' : 'Van rasporeda'}</Badge>
+                  </Link>
+                </li>
+              ))}
             </ul>
           )}
         </Card>

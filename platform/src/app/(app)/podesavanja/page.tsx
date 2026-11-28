@@ -4,7 +4,7 @@ import { PageHeader, Card, Field, Flash, Badge, Select, TextArea } from '@/compo
 import { CredsForm, ResetButton } from '@/components/creds';
 import { PLANS, BILLING_LABEL, STATUS_LABEL, ROLE_LABEL, type Profile } from '@/lib/types';
 import { dateSr, moneyCurrency, rsd } from '@/lib/format';
-import { updateSchool, updateAutomation, addRoom, deleteRoom, addTeamMember, resetTeamPassword, toggleTeamMember, updateTeamEmail, setTeamPassword } from './actions';
+import { updateSchool, updateAutomation, addRoom, updateRoom, deleteRoom, addTeamMember, resetTeamPassword, toggleTeamMember, updateTeamEmail, updateTeamName, setTeamPassword } from './actions';
 import { ConfirmButton } from '@/components/confirm';
 import { AUDIT_LABEL } from '@/lib/audit';
 import { emailEnabled } from '@/lib/email';
@@ -15,7 +15,7 @@ import type { Invoice, PlatformSettings } from '@/lib/types';
 
 export const metadata = { title: 'Podešavanja' };
 
-const OK: Record<string, string> = { '1': 'Podaci škole su sačuvani.', sala: 'Sala je dodata.', tim: 'Tim je ažuriran.', auto: 'Automatska naplata je sačuvana.', email: 'Email za prijavu je sačuvan. Poruka nije poslata.', lozinka: 'Lozinka je sačuvana. Poruka nije poslata.' };
+const OK: Record<string, string> = { '1': 'Podaci škole su sačuvani.', sala: 'Sala je dodata.', 'sala-naziv': 'Naziv sale je sačuvan.', tim: 'Tim je ažuriran.', ime: 'Ime je sačuvano.', auto: 'Automatska naplata je sačuvana.', email: 'Email za prijavu je sačuvan. Poruka nije poslata.', lozinka: 'Lozinka je sačuvana. Poruka nije poslata.' };
 
 export default async function Settings({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
   const ctx = await requireOwner();
@@ -118,8 +118,13 @@ export default async function Settings({ searchParams }: { searchParams: Promise
             <ul className="mb-4 flex flex-col gap-2">
               {(rooms ?? []).length === 0 && <li className="text-[14px] font-semibold text-mut">Još nema sala.</li>}
               {(rooms ?? []).map((r) => (
-                <li key={r.id} className="flex items-center justify-between rounded-xl bg-soft px-3 py-2">
-                  <span className="font-bold text-ink">{r.name}{r.capacity ? <span className="font-semibold text-mut"> · {r.capacity} mesta</span> : null}</span>
+                <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-soft px-3 py-2">
+                  <form action={updateRoom} className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    <input type="hidden" name="id" value={r.id} />
+                    <input name="name" required defaultValue={r.name} aria-label="Naziv sale" className="input h-9 min-w-0 flex-1 text-sm" />
+                    <input name="capacity" type="number" min={1} defaultValue={r.capacity ?? ''} aria-label="Broj mesta" placeholder="Mesta" className="input h-9 w-20 text-sm" />
+                    <button className="btn btn-sm btn-soft">Sačuvaj</button>
+                  </form>
                   <form action={deleteRoom}>
                     <input type="hidden" name="id" value={r.id} />
                     <ConfirmButton message={`Obrisati salu ${r.name}?`} className="text-[13px] font-bold text-coral-dark hover:underline">Obriši</ConfirmButton>
@@ -200,6 +205,11 @@ export default async function Settings({ searchParams }: { searchParams: Promise
               <li key={u.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
                 <div>
                   <div className="font-extrabold text-ink">{u.full_name || u.email}{u.id === ctx.userId && <span className="font-semibold text-mut"> (ti)</span>}</div>
+                  <form action={updateTeamName} className="mt-2 flex flex-wrap items-center gap-2">
+                    <input type="hidden" name="user_id" value={u.id} />
+                    <input name="full_name" required defaultValue={u.full_name ?? ''} aria-label="Ime i prezime" className="input h-9 w-56 text-sm" />
+                    <button className="btn btn-sm btn-soft">Sačuvaj ime</button>
+                  </form>
                   <div className="text-[13px] font-semibold text-mut">{u.email} · {ROLE_LABEL[u.role]}</div>
                   <div className="mt-1 flex gap-1.5">
                     {!u.active && <Badge tone="coral">Deaktiviran</Badge>}

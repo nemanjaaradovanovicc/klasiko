@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { requireOrg } from '@/lib/auth';
+import { requireOrg, requireOwner } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { emailEnabled, sendEmail } from '@/lib/email';
 import { fetchAll } from '@/lib/supabase/fetch-all';
@@ -36,6 +36,24 @@ export async function createAnnouncement(fd: FormData) {
   }
   revalidatePath('/obavestenja');
   redirect('/obavestenja?ok=' + encodeURIComponent(`Obaveštenje je objavljeno i vidi se na linku za roditelje.${mailed ? ` Poslato mejlova: ${mailed}.` : ''}`));
+}
+
+export async function updateAnnouncement(fd: FormData) {
+  const ctx = await requireOwner();
+  const id = String(fd.get('id') || '');
+  const title = String(fd.get('title') || '').trim().slice(0, 140);
+  const body = String(fd.get('body') || '').trim().slice(0, 4000);
+  const groupId = String(fd.get('group_id') || '') || null;
+  if (!title) redirect('/obavestenja?err=' + encodeURIComponent('Unesi naslov.'));
+  const supabase = await createClient();
+  if (groupId) {
+    const { data: group } = await supabase.from('groups').select('id').eq('id', groupId).eq('org_id', ctx.org.id).maybeSingle();
+    if (!group) redirect('/obavestenja?err=' + encodeURIComponent('Grupa nije pronađena.'));
+  }
+  const { data, error } = await supabase.from('announcements').update({ title, body: body || null, group_id: groupId }).eq('id', id).eq('org_id', ctx.org.id).select('id').maybeSingle();
+  if (error || !data) redirect('/obavestenja?err=' + encodeURIComponent(error?.message || 'Obaveštenje nije pronađeno.'));
+  revalidatePath('/obavestenja');
+  redirect('/obavestenja?ok=' + encodeURIComponent('Obaveštenje je sačuvano.'));
 }
 
 export async function deleteAnnouncement(fd: FormData) {

@@ -24,6 +24,7 @@ export const AUDIT_LABEL: Record<string, string> = {
   'team.set_active': 'Promenjen status člana tima',
   'team.add': 'Dodat član tima',
   'team.email': 'Promenjen email za prijavu',
+  'team.name': 'Promenjeno ime člana tima',
   'team.password': 'Postavljena lozinka člana tima',
   'student.delete': 'Učenik je trajno obrisan',
   'group.delete': 'Grupa je trajno obrisana',

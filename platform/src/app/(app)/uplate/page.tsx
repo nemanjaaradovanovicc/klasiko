@@ -9,7 +9,7 @@ import { waUrl } from '@/lib/phone';
 import { ipsPayload, studentReference } from '@/lib/ips';
 import { parentUrl } from '@/lib/parent';
 import { QrButton } from './qr';
-import { generateCharges, recordPayment, deletePayment, addCharge, updateCharge, createInstallments } from './actions';
+import { generateCharges, recordPayment, updatePayment, deletePayment, addCharge, updateCharge, createInstallments } from './actions';
 
 export const metadata = { title: 'Uplate' };
 
@@ -21,11 +21,11 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
   const period = parsePeriod(sp.mesec);
   const filter = sp.prikaz ?? 'sve';
   const supabase = await createClient();
-  type C = { id: string; amount: number; currency: string | null; due_date: string | null; description: string | null; student_id: string; students: { first_name: string; last_name: string; parent_name: string | null; parent_phone: string | null; phone: string | null; ref_no: number } | null; groups: { name: string } | null; payments: { id: string; amount: number; paid_at: string; method: string }[] };
+  type C = { id: string; amount: number; currency: string | null; due_date: string | null; description: string | null; student_id: string; students: { first_name: string; last_name: string; parent_name: string | null; parent_phone: string | null; phone: string | null; ref_no: number } | null; groups: { name: string } | null; payments: { id: string; amount: number; paid_at: string; method: string; note: string | null }[] };
   const [charges, students, plinks, { data: groupList }] = await Promise.all([
     fetchAll<C>((a, b) => supabase
       .from('charges')
-      .select('id, amount, currency, due_date, description, student_id, students(first_name, last_name, parent_name, parent_phone, phone, ref_no), groups(name), payments(id, amount, paid_at, method)')
+      .select('id, amount, currency, due_date, description, student_id, students(first_name, last_name, parent_name, parent_phone, phone, ref_no), groups(name), payments(id, amount, paid_at, method, note)')
       .eq('org_id', ctx.org.id)
       .eq('period', period)
       .order('id')
@@ -150,12 +150,28 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                     <summary className="cursor-pointer text-[12px] font-bold text-mut">Detalji</summary>
                     <ul className="mt-2 flex flex-col gap-1">
                       {r.payments.map((p) => (
-                        <li key={p.id} className="flex items-center justify-between gap-2 text-[13px] font-semibold text-ink-2">
-                          <span>{dateSr(p.paid_at)} · {METHOD[p.method]} · {formatMoney(p.amount, r.currency)}</span>
-                          <form action={deletePayment}>
+                        <li key={p.id} className="rounded-xl bg-soft px-3 py-2 text-[13px] font-semibold text-ink-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span>{dateSr(p.paid_at)} · {METHOD[p.method]} · {formatMoney(p.amount, r.currency)}{p.note ? ` · ${p.note}` : ''}</span>
+                            <form action={deletePayment}>
+                              <input type="hidden" name="period" value={period} />
+                              <input type="hidden" name="id" value={p.id} />
+                              <ConfirmButton message={`Obrisati uplatu od ${formatMoney(p.amount, r.currency)}?`} className="text-coral-dark hover:underline">obriši</ConfirmButton>
+                            </form>
+                          </div>
+                          <form action={updatePayment} className="mt-2 flex flex-wrap items-center gap-2">
                             <input type="hidden" name="period" value={period} />
                             <input type="hidden" name="id" value={p.id} />
-                            <ConfirmButton message={`Obrisati uplatu od ${formatMoney(p.amount, r.currency)}?`} className="text-coral-dark hover:underline">obriši</ConfirmButton>
+                            <input name="amount" type="number" min={0.01} step="0.01" required defaultValue={p.amount} aria-label="Iznos" className="input h-8 w-28 text-sm" />
+                            <input name="paid_at" type="date" required defaultValue={p.paid_at.slice(0, 10)} aria-label="Datum uplate" className="input h-8 w-auto text-sm" />
+                            <select name="method" defaultValue={p.method} aria-label="Način uplate" className="input h-8 w-auto text-sm">
+                              <option value="bank">Račun</option>
+                              <option value="cash">Gotovina</option>
+                              <option value="card">Kartica</option>
+                              <option value="other">Drugo</option>
+                            </select>
+                            <input name="note" defaultValue={p.note ?? ''} maxLength={300} placeholder="Beleška" aria-label="Beleška" className="input h-8 w-40 text-sm" />
+                            <button className="btn btn-sm btn-soft h-8">Sačuvaj</button>
                           </form>
                         </li>
                       ))}

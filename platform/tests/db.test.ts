@@ -351,3 +351,35 @@ describe('upis časa', () => {
     expect(row).toEqual({ attendance_recorded_by: TEA_A, attendance_updated_by: OWN_A, status: 'cancelled' });
   });
 });
+
+describe('individualna nadoknada i zapažanje', () => {
+  it('grupni čas i nadoknada jednog učenika mogu u isti termin', async () => {
+    const [{ id: groupLesson }] = await as<{ id: string }>(OWN_A, `insert into sessions (org_id, group_id, date, start_time, status) values ('${ORG_A}', '${G_A}', '2026-06-02', '18:00', 'held') returning id`);
+    const [{ id: solo }] = await as<{ id: string }>(OWN_A, `insert into sessions (org_id, group_id, date, start_time, status, makeup_student_id, makeup_for, note) values ('${ORG_A}', '${G_A}', '2026-06-02', '18:00', 'planned', '${ST_A}', '${groupLesson}', 'Nadoknada') returning id`);
+    expect(solo).toBeTruthy();
+    await expect(as(OWN_A, `insert into sessions (org_id, group_id, date, start_time, status) values ('${ORG_A}', '${G_A}', '2026-06-02', '18:00', 'planned')`)).rejects.toThrow();
+    await expect(as(OWN_A, `insert into sessions (org_id, group_id, date, start_time, status, makeup_student_id) values ('${ORG_A}', '${G_A}', '2026-06-02', '18:00', 'planned', '${ST_A}')`)).rejects.toThrow();
+    const [{ id: other }] = await as<{ id: string }>(OWN_A, `insert into sessions (org_id, group_id, date, start_time, status, makeup_student_id) values ('${ORG_A}', '${G_A}', '2026-06-02', '18:00', 'planned', '${ST_A2}') returning id`);
+    expect(other).toBeTruthy();
+    expect(groupLesson).toBeTruthy();
+  });
+  it('nadoknada ne može za učenika druge škole', async () => {
+    expect(await fails(OWN_A, `insert into sessions (org_id, group_id, date, start_time, status, makeup_student_id) values ('${ORG_A}', '${G_A}', '2026-06-03', '18:00', 'planned', '${ST_B}')`)).toBe(true);
+  });
+  it('brisanje učenika briše njegovu individualnu nadoknadu', async () => {
+    const [{ id: st }] = await as<{ id: string }>(OWN_A, `insert into students (org_id, first_name) values ('${ORG_A}', 'Privremeni 2') returning id`);
+    const [{ id }] = await as<{ id: string }>(OWN_A, `insert into sessions (org_id, group_id, date, start_time, status, makeup_student_id) values ('${ORG_A}', '${G_A}', '2026-06-04', '18:00', 'planned', '${st}') returning id`);
+    await as(OWN_A, `delete from students where id = '${st}'`);
+    expect(await as(OWN_A, `select id from sessions where id = '${id}'`)).toEqual([]);
+  });
+  it('zapažanje ne menja dnevnik časa', async () => {
+    const [{ id }] = await as<{ id: string }>(TEA_A, `insert into sessions (org_id, group_id, date, start_time, status) values ('${ORG_A}', '${G_A}', '2026-06-05', '18:00', 'held') returning id`);
+    await as(TEA_A, `insert into attendance (session_id, student_id, org_id, status, note) values ('${id}', '${ST_A}', '${ORG_A}', 'present', 'Dobro je čitao')`);
+    const [before] = await as<{ attendance_updated_at: string | null; note: string }>(TEA_A, `select s.attendance_updated_at, a.note from sessions s join attendance a on a.session_id = s.id where s.id = '${id}'`);
+    expect(before.note).toBe('Dobro je čitao');
+    expect(before.attendance_updated_at).toBeNull();
+    await as(OWN_A, `update attendance set note = 'Još bolje' where session_id = '${id}' and student_id = '${ST_A}'`);
+    const [after] = await as<{ attendance_updated_at: string | null; note: string }>(OWN_A, `select s.attendance_updated_at, a.note from sessions s join attendance a on a.session_id = s.id where s.id = '${id}'`);
+    expect(after).toEqual({ attendance_updated_at: null, note: 'Još bolje' });
+  });
+});

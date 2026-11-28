@@ -12,7 +12,7 @@ import { familyReference, ipsPayload, studentReference } from '@/lib/ips';
 import { trialReminderDue } from '@/lib/billing';
 import { isTrialOutcome, trialStats, trialsByTeacher } from '@/lib/trials';
 import { NO_TEACHER, isWithTeacher, studentsPerTeacher, teacherIdsOf } from '@/lib/students';
-import { activeMemberCount, aggregateTeacherMonth, inferLessonType, isGroupLessonType, lessonTypeForSession, sumTeacherLessons } from '@/lib/lessons';
+import { activeMemberCount, aggregateTeacherMonth, inferLessonType, isGroupLessonType, lessonPath, lessonTypeForSession, sumTeacherLessons } from '@/lib/lessons';
 import { attendanceSummary, nextSessionAudit, sessionAuditView } from '@/lib/session-audit';
 
 const charges: MatchCharge[] = [
@@ -310,6 +310,8 @@ describe('vrsta časa', () => {
     expect(isGroupLessonType('probni')).toBe(false);
     expect(isGroupLessonType(null)).toBe(false);
     expect(isGroupLessonType('')).toBe(false);
+    expect(lessonPath('g1', '2026-03-12', '17:00:00')).toBe('/prisustvo/g1?datum=2026-03-12&vreme=17:00');
+    expect(lessonPath('g1', '2026-03-12', '17:00', 'stu')).toBe('/prisustvo/g1?datum=2026-03-12&vreme=17:00&ucenik=stu');
   });
   it('prazna vrsta se zaključuje iz otvorene grupe i broja aktivnih članova', () => {
     expect(inferLessonType({ dropIn: true, activeMembers: 1 })).toBe('radionica');

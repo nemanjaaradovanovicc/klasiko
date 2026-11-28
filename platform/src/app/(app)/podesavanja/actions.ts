@@ -57,6 +57,23 @@ export async function addRoom(fd: FormData) {
   redirect('/podesavanja?ok=sala#sale');
 }
 
+export async function updateRoom(fd: FormData) {
+  const ctx = await requireOwner();
+  const id = String(fd.get('id') || '');
+  const name = s(fd, 'name');
+  if (!name) redirect('/podesavanja?err=' + encodeURIComponent('Unesi naziv sale.') + '#sale');
+  const capRaw = s(fd, 'capacity');
+  const capacity = capRaw ? Number(capRaw) : null;
+  if (capRaw && (!Number.isFinite(capacity) || (capacity ?? 0) < 1)) redirect('/podesavanja?err=' + encodeURIComponent('Broj mesta mora biti bar 1.') + '#sale');
+  const supabase = await createClient();
+  const { data, error } = await supabase.from('rooms').update({ name, capacity }).eq('id', id).eq('org_id', ctx.org.id).select('id').maybeSingle();
+  if (error || !data) redirect('/podesavanja?err=' + encodeURIComponent(error?.message || 'Sala nije pronađena.') + '#sale');
+  revalidatePath('/podesavanja');
+  revalidatePath('/raspored');
+  revalidatePath('/grupe', 'layout');
+  redirect('/podesavanja?ok=sala-naziv#sale');
+}
+
 export async function deleteRoom(fd: FormData) {
   const ctx = await requireOwner();
   const supabase = await createClient();
@@ -85,6 +102,21 @@ export async function addTeamMember(_: Creds | undefined, fd: FormData): Promise
   if (!res.error) await audit({ userId: ctx.userId, email: ctx.email }, 'team.add', { orgId: ctx.org.id, target: email, details: { role } });
   revalidatePath('/podesavanja');
   return res;
+}
+
+export async function updateTeamName(fd: FormData) {
+  const ctx = await requireOwner();
+  const userId = String(fd.get('user_id') || '');
+  const fullName = s(fd, 'full_name');
+  if (!fullName) redirect('/podesavanja?err=' + encodeURIComponent('Unesi ime i prezime.') + '#tim');
+  const member = await assertMember(ctx.org.id, userId);
+  if (!member) redirect('/podesavanja?err=' + encodeURIComponent('Korisnik nije iz tvoje škole.') + '#tim');
+  const supabase = await createClient();
+  const { error } = await supabase.from('profiles').update({ full_name: fullName }).eq('id', userId).eq('org_id', ctx.org.id);
+  if (error) redirect('/podesavanja?err=' + encodeURIComponent(error.message) + '#tim');
+  await audit({ userId: ctx.userId, email: ctx.email }, 'team.name', { orgId: ctx.org.id, target: fullName, details: { userId } });
+  revalidatePath('/', 'layout');
+  redirect('/podesavanja?ok=ime#tim');
 }
 
 export async function resetTeamPassword(_: Creds | undefined, fd: FormData): Promise<Creds> {

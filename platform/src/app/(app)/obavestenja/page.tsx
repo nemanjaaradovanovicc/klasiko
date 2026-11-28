@@ -4,7 +4,7 @@ import { PageHeader, Card, Flash, Empty, Badge } from '@/components/ui';
 import { ConfirmButton } from '@/components/confirm';
 import { dateSr } from '@/lib/format';
 import { emailEnabled } from '@/lib/email';
-import { createAnnouncement, deleteAnnouncement } from './actions';
+import { createAnnouncement, updateAnnouncement, deleteAnnouncement } from './actions';
 
 export const metadata = { title: 'Obaveštenja' };
 
@@ -36,6 +36,23 @@ export default async function AnnouncementsPage({ searchParams }: { searchParams
                 <span>{dateSr(n.created_at.slice(0, 10))}</span>
                 {ctx.isOwner && <form action={deleteAnnouncement}><input type="hidden" name="id" value={n.id} /><ConfirmButton message="Obrisati obaveštenje?" className="font-bold text-coral-dark hover:underline">obriši</ConfirmButton></form>}
               </div>
+              {ctx.isOwner && (
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-[13px] font-bold text-brand">Izmeni</summary>
+                  <form action={updateAnnouncement} className="mt-2 flex flex-col gap-2">
+                    <input type="hidden" name="id" value={n.id} />
+                    <label className="block"><span className="label">Kome</span>
+                      <select name="group_id" className="input" defaultValue={n.group_id ?? ''}>
+                        <option value="">Svim roditeljima</option>
+                        {(groups ?? []).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                      </select>
+                    </label>
+                    <label className="block"><span className="label">Naslov</span><input name="title" className="input" maxLength={140} required defaultValue={n.title} /></label>
+                    <label className="block"><span className="label">Tekst</span><textarea name="body" className="input" rows={3} maxLength={4000} defaultValue={n.body ?? ''} /></label>
+                    <div><button className="btn btn-sm">Sačuvaj</button></div>
+                  </form>
+                </details>
+              )}
             </div>
           ))}
         </div>

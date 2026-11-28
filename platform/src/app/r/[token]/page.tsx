@@ -44,6 +44,7 @@ export default async function ParentPage({ params, searchParams }: { params: Pro
   type G = { id: string; name: string; color: string; active: boolean; profiles: { full_name: string } | null; schedule_slots: { weekday: number; start_time: string; end_time: string; recurrence: string | null; rooms: { name: string } | null }[] };
   const [{ data: members }, att, charges, { data: notices }, balances] = await Promise.all([
     db.from('group_members').select('groups(id, name, color, active, profiles(full_name), schedule_slots(weekday, start_time, end_time, recurrence, rooms(name)))').eq('student_id', child.id),
+    // sessions.note je beleška za celu grupu. attendance.note (zapažanje o učeniku) se ne čita: roditelj ga ne vidi, ni za svoje dete ni za tuđe.
     fetchAll<A>((a, b) => db.from('attendance').select('status, session_id, sessions!inner(date, start_time, status, note, group_id, groups(name))').eq('student_id', child.id).gte('sessions.date', `${period}-01`).lt('sessions.date', `${shiftPeriod(period, 1)}-01`).order('session_id').range(a, b)),
     // Sva zaduženja, da nijedan stariji dug ne ostane skriven.
     fetchAll<C>((a, b) => db.from('charges').select('id, period, amount, currency, description, student_id, payments(amount, paid_at)').in('student_id', ids).eq('org_id', link.org_id).order('period', { ascending: false }).order('id').range(a, b)),

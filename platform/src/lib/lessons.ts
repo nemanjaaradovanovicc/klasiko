@@ -21,6 +21,12 @@ export function isGroupLessonType(v: unknown): v is GroupLessonType {
   return v === 'individualni' || v === 'duo' || v === 'grupni' || v === 'radionica';
 }
 
+// Ekran časa. studentId je samo za individualnu nadoknadu, da se ne pomeša sa časom grupe u istom terminu.
+export function lessonPath(groupId: string, date: string, startTime: string, studentId?: string | null): string {
+  const base = `/prisustvo/${groupId}?datum=${date.slice(0, 10)}&vreme=${startTime.slice(0, 5)}`;
+  return studentId ? `${base}&ucenik=${studentId}` : base;
+}
+
 export function emptyKindCounts(): Record<ReportLessonKind, number> {
   return { probni: 0, individualni: 0, duo: 0, grupni: 0, radionica: 0 };
 }

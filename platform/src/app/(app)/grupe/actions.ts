@@ -139,7 +139,34 @@ export async function addSlot(fd: FormData) {
   if (error) redirect(`/grupe/${groupId}?err=` + encodeURIComponent(error.message));
   const c = await conflictsFor(supabase, ctx.org.id, groupId, { weekday: wd, start_time: st, end_time: et, room_id: roomId, recurrence: meta.recurrence, anchor_date: meta.anchor_date });
   revalidatePath(`/grupe/${groupId}`);
+  revalidatePath('/raspored');
   redirect(`/grupe/${groupId}?` + (c.length ? 'err=' + encodeURIComponent('Termin je dodat, ali se preklapa: ' + c.join('; ') + '.') : 'ok=termin'));
+}
+
+export async function updateSlot(fd: FormData) {
+  const ctx = await requireOwner();
+  const groupId = String(fd.get('group_id'));
+  const slotId = String(fd.get('id'));
+  const here = (q: string) => `/grupe/${groupId}?termin=${encodeURIComponent(slotId)}&${q}#termin-${slotId}`;
+  const wd = n(fd, 'weekday');
+  const st = s(fd, 'start_time');
+  const et = s(fd, 'end_time');
+  if (!wd || !st || !et || et <= st) redirect(here('err=' + encodeURIComponent('Proveri dan i vreme (kraj mora biti posle početka).')));
+  const meta = slotMeta(fd, wd);
+  if (meta.error) redirect(here('err=' + encodeURIComponent(meta.error)));
+  const supabase = await createClient();
+  const { data: slot } = await supabase.from('schedule_slots').select('id').eq('id', slotId).eq('group_id', groupId).eq('org_id', ctx.org.id).maybeSingle();
+  if (!slot) redirect(`/grupe/${groupId}?err=` + encodeURIComponent('Termin nije pronađen.'));
+  const roomId = s(fd, 'room_id');
+  const { error } = await supabase.from('schedule_slots').update({ weekday: wd, start_time: st, end_time: et, room_id: roomId, recurrence: meta.recurrence, anchor_date: meta.anchor_date }).eq('id', slotId).eq('org_id', ctx.org.id);
+  if (error) redirect(here('err=' + encodeURIComponent(error.message)));
+  const c = await conflictsFor(supabase, ctx.org.id, groupId, { weekday: wd, start_time: st, end_time: et, room_id: roomId, recurrence: meta.recurrence, anchor_date: meta.anchor_date });
+  revalidatePath(`/grupe/${groupId}`);
+  revalidatePath('/raspored');
+  const tail = c.length
+    ? 'err=' + encodeURIComponent('Termin je izmenjen, ali se preklapa: ' + c.join('; ') + '. Već upisani časovi ostaju na starom datumu.')
+    : 'ok=izmena';
+  redirect(here(tail));
 }
 
 export async function deleteSlot(fd: FormData) {
