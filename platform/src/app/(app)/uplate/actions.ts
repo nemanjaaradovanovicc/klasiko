@@ -121,6 +121,49 @@ export async function recordPayment(fd: FormData) {
   redirect(back(period, error ? 'err=' + encodeURIComponent(error.message) : 'ok=' + encodeURIComponent(msg)) + (fd.get('filter') ? `&prikaz=${fd.get('filter')}` : ''));
 }
 
+export async function updatePayment(fd: FormData) {
+  const ctx = await requireOwner();
+  const period = String(fd.get('period'));
+  const id = String(fd.get('id') || '');
+  const amount = money(fd.get('amount'));
+  const paidAt = String(fd.get('paid_at') || '');
+  const methodRaw = String(fd.get('method') || '');
+  const method = ['cash', 'bank', 'card', 'other'].includes(methodRaw) ? methodRaw : '';
+  const note = String(fd.get('note') || '').trim().slice(0, 300) || null;
+  if (amount === null || !isISODate(paidAt) || !method) redirect(back(isPeriod(period) ? period : '', 'err=' + encodeURIComponent('Proveri iznos, datum i način uplate.')));
+  const supabase = await createClient();
+  const { data: payment } = await supabase.from('payments').select('id, student_id, charge_id, currency, amount').eq('id', id).eq('org_id', ctx.org.id).maybeSingle();
+  if (!payment) redirect(back(isPeriod(period) ? period : '', 'err=' + encodeURIComponent('Uplata nije pronađena.')));
+  let msg = 'Uplata je sačuvana.';
+  if (!payment.charge_id) {
+    const { error } = await supabase.from('payments').update({ amount, paid_at: paidAt, method, note }).eq('id', id).eq('org_id', ctx.org.id);
+    if (error) redirect(back(period, 'err=' + encodeURIComponent(error.message)));
+  } else {
+    const { data: ch } = await supabase.from('charges').select('id, amount, currency, payments(id, amount)').eq('id', payment.charge_id).eq('org_id', ctx.org.id).maybeSingle();
+    if (!ch) redirect(back(period, 'err=' + encodeURIComponent('Zaduženje nije pronađeno.')));
+    const others = ((ch.payments ?? []) as { id: string; amount: number }[]).filter((p) => p.id !== id).reduce((sum, p) => sum + Number(p.amount), 0);
+    const cap = cents(Math.max(0, Number(ch.amount) - others));
+    const onCharge = Math.min(amount, cap);
+    const extra = cents(amount - onCharge);
+    if (onCharge <= 0) {
+      const { error } = await supabase.from('payments').update({ amount, paid_at: paidAt, method, note: note ?? 'Avans', charge_id: null }).eq('id', id).eq('org_id', ctx.org.id);
+      if (error) redirect(back(period, 'err=' + encodeURIComponent(error.message)));
+      msg = 'Uplata je sačuvana kao avans, jer zaduženje više nema mesta.';
+    } else {
+      const { error } = await supabase.from('payments').update({ amount: onCharge, paid_at: paidAt, method, note }).eq('id', id).eq('org_id', ctx.org.id);
+      if (error) redirect(back(period, 'err=' + encodeURIComponent(error.message)));
+      if (extra > 0) {
+        const { error: advErr } = await supabase.from('payments').insert({ org_id: ctx.org.id, student_id: payment.student_id, charge_id: null, amount: extra, currency: ch.currency || payment.currency || 'RSD', method, paid_at: paidAt, note: note ?? 'Avans', created_by: ctx.userId });
+        if (advErr) redirect(back(period, 'err=' + encodeURIComponent(advErr.message)));
+        msg = `Uplata je sačuvana. ${formatMoney(extra, ch.currency || payment.currency)} je upisano kao avans, da zaduženje ne ode u pretplatu.`;
+      }
+    }
+  }
+  revalidatePath('/uplate');
+  revalidatePath('/ucenici', 'layout');
+  redirect(back(isPeriod(period) ? period : '', 'ok=' + encodeURIComponent(msg)));
+}
+
 export async function deletePayment(fd: FormData) {
   const ctx = await requireOwner();
   const period = String(fd.get('period'));

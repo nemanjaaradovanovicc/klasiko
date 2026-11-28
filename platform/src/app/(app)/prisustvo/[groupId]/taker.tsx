@@ -8,12 +8,12 @@ import { saveAttendance, type AttStatus } from '../actions';
 
 interface S { id: string; name: string }
 
-type Draft = { marks: Record<string, AttStatus>; status: 'held' | 'cancelled'; note: string; teacherId: string; lessonType?: string };
+type Draft = { marks: Record<string, AttStatus>; notes?: Record<string, string>; status: 'held' | 'cancelled'; note: string; teacherId: string; lessonType?: string };
 
-export function Taker({ groupId, date, startTime, students, initial, initialStatus, initialNote, saved, absences = {}, teachers, initialTeacher = '', initialLessonType = '', dropIn = false, roster = [] }: {
-  groupId: string; date: string; startTime: string; students: S[]; initial: Record<string, AttStatus>; initialStatus: 'held' | 'cancelled'; initialNote: string; saved: boolean;
+export function Taker({ groupId, date, startTime, students, initial, initialNotes = {}, initialStatus, initialNote, saved, absences = {}, teachers, initialTeacher = '', initialLessonType = '', dropIn = false, roster = [], makeupStudentId = null }: {
+  groupId: string; date: string; startTime: string; students: S[]; initial: Record<string, AttStatus>; initialNotes?: Record<string, string>; initialStatus: 'held' | 'cancelled'; initialNote: string; saved: boolean;
   absences?: Record<string, string>; teachers?: { id: string; full_name: string }[]; initialTeacher?: string; initialLessonType?: string;
-  dropIn?: boolean; roster?: S[];
+  dropIn?: boolean; roster?: S[]; makeupStudentId?: string | null;
 }) {
   const [extras, setExtras] = useState<S[]>(() => {
     const known = new Set(students.map((s) => s.id));
@@ -30,6 +30,7 @@ export function Taker({ groupId, date, startTime, students, initial, initialStat
   });
   const [status, setStatus] = useState(initialStatus);
   const [note, setNote] = useState(initialNote);
+  const [notes, setNotes] = useState<Record<string, string>>(initialNotes);
   const [teacherId, setTeacherId] = useState(initialTeacher);
   const [lessonType, setLessonType] = useState(initialLessonType);
   const [msg, setMsg] = useState<{ ok?: boolean; error?: string; info?: string } | null>(saved ? { ok: true } : null);
@@ -47,6 +48,7 @@ export function Taker({ groupId, date, startTime, students, initial, initialStat
       setMarks((m) => ({ ...m, ...Object.fromEntries(Object.entries(d.marks).filter(([id]) => id in m)) }));
       setStatus(d.status);
       setNote(d.note);
+      if (d.notes) setNotes((n) => ({ ...n, ...d.notes }));
       if (d.teacherId !== undefined) setTeacherId(d.teacherId);
       if (typeof d.lessonType === 'string') setLessonType(d.lessonType);
       dirty.current = true;
@@ -56,15 +58,15 @@ export function Taker({ groupId, date, startTime, students, initial, initialStat
   }, []);
   useEffect(() => {
     if (!dirty.current) return;
-    try { localStorage.setItem(draftKey, JSON.stringify({ marks, status, note, teacherId, lessonType } satisfies Draft)); } catch {}
-  }, [draftKey, marks, status, note, teacherId, lessonType]);
+    try { localStorage.setItem(draftKey, JSON.stringify({ marks, notes, status, note, teacherId, lessonType } satisfies Draft)); } catch {}
+  }, [draftKey, marks, notes, status, note, teacherId, lessonType]);
 
   const touch = () => { dirty.current = true; setMsg(null); };
   const present = Object.values(marks).filter((v) => v === 'present').length;
   const set = (id: string, v: AttStatus) => { touch(); setMarks((m) => ({ ...m, [id]: v })); };
   const save = () => start(async () => {
     try {
-      const res = await saveAttendance({ groupId, date, startTime, status, note, marks, lessonType: lessonType || null, ...(teachers ? { teacherId: teacherId || null } : {}) });
+      const res = await saveAttendance({ groupId, date, startTime, status, note, marks, notes, lessonType: lessonType || null, makeupStudentId, ...(teachers ? { teacherId: teacherId || null } : {}) });
       setMsg(res);
       if (res.ok) {
         dirty.current = false;
@@ -75,7 +77,7 @@ export function Taker({ groupId, date, startTime, students, initial, initialStat
       // Pad mreže: nacrt ostaje na uređaju i šalje se čim se veza vrati.
       dirty.current = true;
       retry.current = true;
-      try { localStorage.setItem(draftKey, JSON.stringify({ marks, status, note, teacherId, lessonType } satisfies Draft)); } catch {}
+      try { localStorage.setItem(draftKey, JSON.stringify({ marks, notes, status, note, teacherId, lessonType } satisfies Draft)); } catch {}
       setMsg({ error: 'Nema veze sa serverom. Unos je sačuvan na ovom uređaju i biće poslat čim se veza vrati.' });
     }
   });
@@ -126,14 +128,17 @@ export function Taker({ groupId, date, startTime, students, initial, initialStat
         ) : (
           <ul className="card divide-y divide-line">
             {list.map((s) => (
-              <li key={s.id} className="flex items-center gap-3 px-4 py-2.5">
-                <span className="min-w-0 flex-1">
-                  <span className={`block truncate text-[16px] font-bold ${marks[s.id] === 'present' ? 'text-ink' : 'text-mut'}`}>{s.name}</span>
-                  {absences[s.id] !== undefined && <span className="block truncate text-[12px] font-bold text-coral-dark">Roditelj javio izostanak{absences[s.id] ? `: ${absences[s.id]}` : ''}</span>}
-                </span>
-                <button type="button" aria-label="Prisutan" onClick={() => set(s.id, 'present')} className={btn(marks[s.id] === 'present', 'bg-ok text-white')}><Check size={22} strokeWidth={3} /></button>
-                <button type="button" aria-label="Odsutan" onClick={() => set(s.id, 'absent')} className={btn(marks[s.id] === 'absent', 'bg-coral text-white')}><X size={22} strokeWidth={3} /></button>
-                <button type="button" aria-label="Opravdano" onClick={() => set(s.id, 'excused')} className={btn(marks[s.id] === 'excused', 'bg-[#8b8394] text-white')}><Minus size={22} strokeWidth={3} /></button>
+              <li key={s.id} className="flex flex-col gap-2 px-4 py-2.5">
+                <div className="flex items-center gap-3">
+                  <span className="min-w-0 flex-1">
+                    <span className={`block truncate text-[16px] font-bold ${marks[s.id] === 'present' ? 'text-ink' : 'text-mut'}`}>{s.name}</span>
+                    {absences[s.id] !== undefined && <span className="block truncate text-[12px] font-bold text-coral-dark">Roditelj javio izostanak{absences[s.id] ? `: ${absences[s.id]}` : ''}</span>}
+                  </span>
+                  <button type="button" aria-label="Prisutan" onClick={() => set(s.id, 'present')} className={btn(marks[s.id] === 'present', 'bg-ok text-white')}><Check size={22} strokeWidth={3} /></button>
+                  <button type="button" aria-label="Odsutan" onClick={() => set(s.id, 'absent')} className={btn(marks[s.id] === 'absent', 'bg-coral text-white')}><X size={22} strokeWidth={3} /></button>
+                  <button type="button" aria-label="Opravdano" onClick={() => set(s.id, 'excused')} className={btn(marks[s.id] === 'excused', 'bg-[#8b8394] text-white')}><Minus size={22} strokeWidth={3} /></button>
+                </div>
+                <input className="input h-9 text-sm" maxLength={300} placeholder="Zapažanje (opciono)" aria-label={`Zapažanje, ${s.name}`} value={notes[s.id] ?? ''} onChange={(e) => { touch(); setNotes((n) => ({ ...n, [s.id]: e.target.value })); }} />
               </li>
             ))}
           </ul>

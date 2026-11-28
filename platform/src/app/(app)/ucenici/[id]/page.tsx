@@ -7,7 +7,8 @@ import { PhotoConsentBanner, QuestionnaireForm, TeacherStudentCard } from './upi
 import { createClient } from '@/lib/supabase/server';
 import { PageHeader, Card, Flash, Badge, Stat } from '@/components/ui';
 import { StudentFields } from '@/components/student-form';
-import { attendanceStats, formatMoney, formatTotals, fullName, dateSr, moneyCurrency, periodLabel, todayISO } from '@/lib/format';
+import { addDays, attendanceStats, formatMoney, formatTotals, fullName, dateSr, moneyCurrency, periodLabel, time, todayISO } from '@/lib/format';
+import { lessonPath } from '@/lib/lessons';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import { ConfirmButton, TypedConfirm } from '@/components/confirm';
 import { CLASS_PACKAGE_GROUP_EMBED, packageBalances } from '@/lib/packages-db';
@@ -16,10 +17,11 @@ import { distributeAdvance } from '../../uplate/actions';
 import type { Student } from '@/lib/types';
 import { updateStudent, setStudentActive, deleteStudent, addToGroup, removeFromGroup, createParentLink, revokeParentLink, linkFamily, unlinkFamily } from '../actions';
 import { assignPackage, deletePackagePurchase } from '../../paketi/actions';
+import { cancelMakeup, scheduleIndividualMakeup } from '../../prisustvo/actions';
 import { CopyButton } from '@/components/copy-button';
 import { parentUrl } from '@/lib/parent';
 
-const OK: Record<string, string> = { '1': 'Sačuvano.', novi: 'Učenik je dodat.', ispisan: 'Učenik je ispisan i uklonjen iz grupa.', aktivan: 'Učenik je ponovo aktivan.', link: 'Link za roditelje je napravljen. Pošalji ga roditelju.', ugasen: 'Link je poništen i više ne radi.', cekanje: 'Grupa je popunjena, pa je učenik na listi čekanja.', avans: 'Avans je raspoređen na otvorena zaduženja.', paket: 'Paket je dodat.', obrisan: 'Paket je obrisan. Zaduženje, ako postoji, ostaje na Uplatama.', upitnik: 'Upisni upitnik je sačuvan.' };
+const OK: Record<string, string> = { '1': 'Sačuvano.', novi: 'Učenik je dodat.', ispisan: 'Učenik je ispisan i uklonjen iz grupa.', aktivan: 'Učenik je ponovo aktivan.', link: 'Link za roditelje je napravljen. Pošalji ga roditelju.', ugasen: 'Link je poništen i više ne radi.', cekanje: 'Grupa je popunjena, pa je učenik na listi čekanja.', avans: 'Avans je raspoređen na otvorena zaduženja.', paket: 'Paket je dodat.', obrisan: 'Paket je obrisan. Zaduženje, ako postoji, ostaje na Uplatama.', upitnik: 'Upisni upitnik je sačuvan.', nadoknada: 'Nadoknada je zakazana. Vidi se u Prisustvu za taj dan, samo za ovog učenika.', otkazana: 'Nadoknada je otkazana.' };
 
 export default async function StudentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; err?: string }> }) {
   const ctx = await requireOrg();
@@ -43,17 +45,21 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
     return <TeacherStudentCard s={s} profile={(profileRes.data ?? null) as StudentProfile | null} groups={groups} ok={sp.ok} err={sp.err} />;
   }
   type M = { group_id: string; joined_at: string; groups: { name: string; color: string; monthly_fee: number | null; package_classes: number | null; fee_type: string } | null };
-  type A = { status: string; session_id: string; sessions: { date: string; group_id: string; groups: { name: string } | null } | null };
+  type A = { status: string; note: string | null; session_id: string; sessions: { date: string; start_time: string; note: string | null; group_id: string; makeup_student_id: string | null; makeup_for: string | null; groups: { name: string } | null } | null };
+  type Miss = { status: string; session_id: string; sessions: { date: string; start_time: string; group_id: string; groups: { name: string } | null } };
+  type Mk = { id: string; date: string; start_time: string; status: string; group_id: string; makeup_for: string | null; groups: { name: string } | null };
   type C = { id: string; period: string; amount: number; currency: string | null; description: string | null; groups: { name: string } | null };
   type P = { id: string; amount: number; currency: string | null; paid_at: string; method: string; charge_id: string | null; note: string | null };
   type Pkg = { id: string; classes_total: number; price: number; currency: string | null; purchased_at: string; expires_at: string | null; paid_at: string | null; group_id: string; groups: { name: string } | null };
   type Sib = { id: string; first_name: string; last_name: string; parent_phone: string | null; family_id: string | null };
   const today = todayISO();
-  const [{ data: s }, { data: members }, { data: groups }, attList0, chs, pays, { data: plink0 }, allStudents, balances, { data: pkgs }, { data: sharedPkgs }, { data: catalog }, { data: waiting }, { data: profileRow }] = await Promise.all([
+  const [{ data: s }, { data: members }, { data: groups }, attList0, { data: missedRows }, { data: makeupRows }, chs, pays, { data: plink0 }, allStudents, balances, { data: pkgs }, { data: sharedPkgs }, { data: catalog }, { data: waiting }, { data: profileRow }] = await Promise.all([
     supabase.from('students').select('*').eq('id', id).eq('org_id', ctx.org.id).single<Student>(),
     supabase.from('group_members').select('group_id, joined_at, groups(name, color, monthly_fee, package_classes, fee_type)').eq('student_id', id),
     supabase.from('groups').select('id,name').eq('org_id', ctx.org.id).eq('active', true).order('name'),
-    fetchAll<A>((a, b) => supabase.from('attendance').select('status, session_id, sessions(date, group_id, groups(name))').eq('student_id', id).eq('org_id', ctx.org.id).order('session_id').range(a, b)),
+    fetchAll<A>((a, b) => supabase.from('attendance').select('status, note, session_id, sessions(date, start_time, note, group_id, makeup_student_id, makeup_for, groups(name))').eq('student_id', id).eq('org_id', ctx.org.id).order('session_id').range(a, b)),
+    supabase.from('attendance').select('status, session_id, sessions!inner(date, start_time, group_id, status, groups(name))').eq('student_id', id).eq('org_id', ctx.org.id).in('status', ['absent', 'excused']).eq('sessions.status', 'held').order('date', { ascending: false, referencedTable: 'sessions' }).limit(40),
+    supabase.from('sessions').select('id, date, start_time, status, group_id, makeup_for, groups(name)').eq('org_id', ctx.org.id).eq('makeup_student_id', id).in('status', ['planned', 'held']).order('date', { ascending: false }).limit(30),
     fetchAll<C>((a, b) => supabase.from('charges').select('id, period, amount, currency, description, groups(name)').eq('student_id', id).eq('org_id', ctx.org.id).order('period', { ascending: false }).order('id').range(a, b)),
     fetchAll<P>((a, b) => supabase.from('payments').select('id, amount, currency, paid_at, method, charge_id, note').eq('student_id', id).eq('org_id', ctx.org.id).order('paid_at', { ascending: false }).order('id').range(a, b)),
     supabase.from('parent_links').select('token, last_seen_at, student_id').eq('org_id', ctx.org.id).eq('revoked', false).order('created_at', { ascending: false }),
@@ -69,7 +75,10 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
 
   const mem = (members ?? []) as unknown as M[];
   const inGroups = new Set(mem.map((m) => m.group_id));
-  const attList = attList0.filter((a) => a.sessions).sort((a, b) => b.sessions!.date.localeCompare(a.sessions!.date));
+  const attList = attList0.filter((a) => a.sessions).sort((a, b) => b.sessions!.date.localeCompare(a.sessions!.date) || b.sessions!.start_time.localeCompare(a.sessions!.start_time));
+  const makeups = (makeupRows ?? []) as unknown as Mk[];
+  const coveredMiss = new Set(makeups.map((m) => m.makeup_for).filter((x): x is string => !!x));
+  const missed = ((missedRows ?? []) as unknown as Miss[]).filter((m) => m.sessions && !coveredMiss.has(m.session_id));
   const stats = attendanceStats(attList);
   const paidByCharge = new Map<string, number>();
   for (const p of pays) if (p.charge_id) paidByCharge.set(p.charge_id, (paidByCharge.get(p.charge_id) ?? 0) + Number(p.amount));
@@ -331,15 +340,65 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
             )}
           </Card>
 
+          <Card title="Nadoknade">
+            {makeups.length > 0 && (
+              <ul className="mb-4 flex flex-col gap-2">
+                {makeups.map((m) => (
+                  <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-soft px-3 py-2">
+                    <Link href={lessonPath(m.group_id, m.date, m.start_time, s.id)} className="min-w-0 font-bold text-ink hover:text-brand">
+                      {dateSr(m.date)} · {time(m.start_time)} · {m.groups?.name}
+                      <span className="block text-[12px] font-semibold text-mut">{m.makeup_for ? 'Nadoknada propuštenog časa' : 'Dodatni čas'} · {m.status === 'planned' ? 'zakazana' : 'održana'}</span>
+                    </Link>
+                    {m.status === 'planned' && (
+                      <form action={cancelMakeup}>
+                        <input type="hidden" name="id" value={m.id} />
+                        <input type="hidden" name="back" value={`/ucenici/${s.id}`} />
+                        <ConfirmButton message="Otkazati ovu nadoknadu?" className="text-[13px] font-bold text-coral-dark">Otkaži</ConfirmButton>
+                      </form>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <form action={scheduleIndividualMakeup} className="grid gap-3">
+              <input type="hidden" name="student_id" value={s.id} />
+              <label className="block">
+                <span className="label">Propušteni čas</span>
+                <select name="missed_session_id" className="input" defaultValue="">
+                  <option value="">Bez propuštenog časa (dodatni čas)</option>
+                  {missed.map((m) => <option key={m.session_id} value={m.session_id}>{dateSr(m.sessions.date)} · {time(m.sessions.start_time)} · {m.sessions.groups?.name} · {m.status === 'excused' ? 'opravdano' : 'nije bio'}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="label">Grupa, za dodatni čas</span>
+                <select name="group_id" className="input" defaultValue={mem[0]?.group_id ?? ''}>
+                  <option value="">Izaberi grupu</option>
+                  {mem.map((m) => <option key={m.group_id} value={m.group_id}>{m.groups?.name}</option>)}
+                </select>
+              </label>
+              <label className="block"><span className="label">Datum</span><input className="input" type="date" name="date" defaultValue={addDays(today, 7)} required /></label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block"><span className="label">Od</span><input className="input" type="time" name="start_time" defaultValue="17:00" required /></label>
+                <label className="block"><span className="label">Do</span><input className="input" type="time" name="end_time" /></label>
+              </div>
+              <p className="text-[12px] font-semibold text-mut">Na listi prisustva je samo ovaj učenik. Kad označiš da je bio, čas se računa u paket kao običan čas. Rok za nadoknadu propuštenog časa je isti kao kod nadoknade otkazanog časa grupe. Može u isti termin kao čas grupe.</p>
+              <div><button className="btn">Zakaži nadoknadu</button></div>
+            </form>
+          </Card>
+
           <Card title="Poslednji časovi">
             {attList.length === 0 ? (
               <p className="text-[14px] font-semibold text-mut">Još nema zabeleženog prisustva.</p>
             ) : (
-              <ul className="flex flex-col gap-1.5">
-                {attList.slice(0, 12).map((a, i) => (
-                  <li key={i} className="flex items-center justify-between text-[14px]">
-                    <span className="font-semibold text-ink-2">{dateSr(a.sessions!.date)} · {a.sessions!.groups?.name}</span>
-                    <Badge tone={a.status === 'present' ? 'ok' : a.status === 'excused' ? 'gray' : 'coral'}>{a.status === 'present' ? 'Bio' : a.status === 'excused' ? 'Opravdano' : 'Nije bio'}</Badge>
+              <ul className="flex flex-col gap-2">
+                {attList.slice(0, 12).map((a) => (
+                  <li key={a.session_id} className="text-[14px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <Link href={lessonPath(a.sessions!.group_id, a.sessions!.date, a.sessions!.start_time, a.sessions!.makeup_student_id)} className="min-w-0 font-semibold text-ink-2 hover:text-brand">{dateSr(a.sessions!.date)} · {time(a.sessions!.start_time)} · {a.sessions!.groups?.name}{a.sessions!.makeup_student_id ? (a.sessions!.makeup_for ? ' · nadoknada' : ' · dodatni čas') : ''}</Link>
+                      <Badge tone={a.status === 'present' ? 'ok' : a.status === 'excused' ? 'gray' : 'coral'}>{a.status === 'present' ? 'Bio' : a.status === 'excused' ? 'Opravdano' : 'Nije bio'}</Badge>
+                    </div>
+                    {a.sessions!.note && <p className="mt-0.5 text-[13px] font-medium text-ink-2">Beleška časa: {a.sessions!.note}</p>}
+                    {a.note && <p className="mt-0.5 text-[13px] font-medium text-ink-2">Zapažanje: {a.note}</p>}
                   </li>
                 ))}
               </ul>

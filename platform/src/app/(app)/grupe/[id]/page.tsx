@@ -7,7 +7,7 @@ import { GroupFields } from '@/components/group-form';
 import { WEEKDAYS, time, fullName, todayISO } from '@/lib/format';
 import { slotOccursOn } from '@/lib/schedule';
 import type { Group } from '@/lib/types';
-import { updateGroup, setGroupActive, deleteGroup, addSlot, deleteSlot, addMembers } from '../actions';
+import { updateGroup, setGroupActive, deleteGroup, addSlot, updateSlot, deleteSlot, addMembers } from '../actions';
 import { removeFromGroup } from '../../ucenici/actions';
 import { AttendanceGrid, type GridSession } from '@/components/attendance-grid';
 import { parsePeriod, shiftPeriod } from '@/lib/format';
@@ -16,9 +16,9 @@ import { promoteFromWaitlist, removeFromWaitlist } from '../actions';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import { inferLessonType, LESSON_KIND_LABEL } from '@/lib/lessons';
 
-const OK: Record<string, string> = { '1': 'Sačuvano.', nova: 'Grupa je napravljena. Dodaj učenike i termine.', termin: 'Termin je dodat u raspored.', clanovi: 'Učenici su dodati.', cekanje: 'Grupa je popunjena, pa su učenici bez mesta na listi čekanja.' };
+const OK: Record<string, string> = { '1': 'Sačuvano.', nova: 'Grupa je napravljena. Dodaj učenike i termine.', termin: 'Termin je dodat u raspored.', izmena: 'Termin je izmenjen. Već upisani časovi ostaju na starom datumu.', clanovi: 'Učenici su dodati.', cekanje: 'Grupa je popunjena, pa su učenici bez mesta na listi čekanja.' };
 
-export default async function GroupPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; err?: string; mesec?: string }> }) {
+export default async function GroupPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; err?: string; mesec?: string; termin?: string }> }) {
   const ctx = await requireOrg();
   const { id } = await params;
   const sp = await searchParams;
@@ -28,7 +28,7 @@ export default async function GroupPage({ params, searchParams }: { params: Prom
   const period = parsePeriod(sp.mesec);
   const [{ data: members }, { data: slots }, { data: teachers }, { data: rooms }, all, { data: monthSessions }, { data: waiting }] = await Promise.all([
     supabase.from('group_members').select('student_id, students(id, first_name, last_name, parent_phone, phone, active)').eq('group_id', id),
-    supabase.from('schedule_slots').select('id, weekday, start_time, end_time, recurrence, anchor_date, rooms(name)').eq('group_id', id).order('weekday').order('start_time'),
+    supabase.from('schedule_slots').select('id, weekday, start_time, end_time, recurrence, anchor_date, room_id, rooms(name)').eq('group_id', id).order('weekday').order('start_time'),
     supabase.from('profiles').select('id, full_name').eq('org_id', ctx.org.id).eq('active', true).order('full_name'),
     supabase.from('rooms').select('id, name').eq('org_id', ctx.org.id).order('name'),
     ctx.isOwner ? fetchAll<{ id: string; first_name: string; last_name: string }>((a, b) => supabase.from('students').select('id, first_name, last_name').eq('org_id', ctx.org.id).eq('active', true).order('last_name').order('id').range(a, b)) : Promise.resolve([]),
@@ -45,7 +45,7 @@ export default async function GroupPage({ params, searchParams }: { params: Prom
   const seatsLeft = g.capacity ? Math.max(0, g.capacity - mem.length) : null;
   const activeMembers = mem.filter((m) => m.students?.active).length;
   const lessonLabel = LESSON_KIND_LABEL[inferLessonType({ lessonType: g.lesson_type, dropIn: g.drop_in, activeMembers })];
-  type S = { id: string; weekday: number; start_time: string; end_time: string; recurrence: string | null; anchor_date: string | null; rooms: { name: string } | null };
+  type S = { id: string; weekday: number; start_time: string; end_time: string; recurrence: string | null; anchor_date: string | null; room_id: string | null; rooms: { name: string } | null };
   const sl = (slots ?? []) as unknown as S[];
   const today = todayISO();
   const todaySlot = sl.find((x) => slotOccursOn(today, x));
@@ -139,22 +139,44 @@ export default async function GroupPage({ params, searchParams }: { params: Prom
 
         <div className="flex flex-col gap-6">
           <Card title="Termini">
+            <div id="termini" className="scroll-mt-24" />
             {sl.length === 0 ? (
               <p className="text-[14px] font-semibold text-coral-dark">Grupa nema termine u rasporedu.</p>
             ) : (
               <ul className="flex flex-col gap-2">
                 {sl.map((x) => (
-                  <li key={x.id} className="flex items-center justify-between gap-2 rounded-xl bg-soft px-3 py-2.5">
-                    <div>
-                      <div className="font-extrabold text-ink">{WEEKDAYS[x.weekday]}{x.recurrence === 'biweekly' ? ' · svake druge nedelje' : ''}</div>
-                      <div className="text-[13px] font-semibold text-mut">{time(x.start_time)} do {time(x.end_time)}{x.rooms ? ` · ${x.rooms.name}` : ''}</div>
+                  <li key={x.id} id={`termin-${x.id}`} className="scroll-mt-24 rounded-xl bg-soft px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-extrabold text-ink">{WEEKDAYS[x.weekday]}{x.recurrence === 'biweekly' ? ' · svake druge nedelje' : ''}</div>
+                        <div className="text-[13px] font-semibold text-mut">{time(x.start_time)} do {time(x.end_time)}{x.rooms ? ` · ${x.rooms.name}` : ''}</div>
+                      </div>
+                      {ctx.isOwner && (
+                        <form action={deleteSlot}>
+                          <input type="hidden" name="id" value={x.id} />
+                          <input type="hidden" name="group_id" value={g.id} />
+                          <ConfirmButton message="Obrisati ovaj termin iz rasporeda?" className="text-[13px] font-bold text-coral-dark hover:underline">Obriši</ConfirmButton>
+                        </form>
+                      )}
                     </div>
                     {ctx.isOwner && (
-                      <form action={deleteSlot}>
-                        <input type="hidden" name="id" value={x.id} />
-                        <input type="hidden" name="group_id" value={g.id} />
-                        <ConfirmButton message="Obrisati ovaj termin iz rasporeda?" className="text-[13px] font-bold text-coral-dark hover:underline">Obriši</ConfirmButton>
-                      </form>
+                      <details className="mt-2" open={sp.termin === x.id}>
+                        <summary className="cursor-pointer text-[13px] font-bold text-brand">Izmeni</summary>
+                        <form action={updateSlot} className="mt-3 grid gap-3">
+                          <input type="hidden" name="id" value={x.id} />
+                          <input type="hidden" name="group_id" value={g.id} />
+                          <Select label="Dan" name="weekday" required defaultValue={String(x.weekday)} options={WEEKDAYS.slice(1).map((d, i) => ({ value: String(i + 1), label: d }))} />
+                          <Select label="Ponavljanje" name="recurrence" defaultValue={x.recurrence === 'biweekly' ? 'biweekly' : 'weekly'} options={[{ value: 'weekly', label: 'Svake nedelje' }, { value: 'biweekly', label: 'Svake druge nedelje' }]} />
+                          <label className="block"><span className="label">Datum jednog časa</span><input className="input" type="date" name="anchor_date" defaultValue={x.anchor_date ?? ''} /><span className="mt-1 block text-[12px] font-semibold text-mut">Samo za svaku drugu nedelju: izaberi nedelju kad čas jeste, i to baš taj dan.</span></label>
+                          <div className="grid grid-cols-2 gap-3">
+                            <label className="block"><span className="label">Od</span><input className="input" type="time" name="start_time" defaultValue={time(x.start_time)} required /></label>
+                            <label className="block"><span className="label">Do</span><input className="input" type="time" name="end_time" defaultValue={time(x.end_time)} required /></label>
+                          </div>
+                          <Select label="Sala" name="room_id" defaultValue={x.room_id ?? ''} placeholder="Ista kao grupa / bez sale" options={(rooms ?? []).map((r) => ({ value: r.id, label: r.name }))} />
+                          <p className="text-[12px] font-semibold text-mut">Već upisani časovi ostaju na starom datumu i vremenu. Ovde se menja samo raspored od sada.</p>
+                          <div><button className="btn btn-soft">Sačuvaj termin</button></div>
+                        </form>
+                      </details>
                     )}
                   </li>
                 ))}

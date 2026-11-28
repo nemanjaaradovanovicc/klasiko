@@ -1,13 +1,14 @@
 import Link from 'next/link';
 import { requireOrg } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
-import { PageHeader, Empty, Badge } from '@/components/ui';
-import { addDays, dateLong, isoWeekday, parseDate, time, todayISO } from '@/lib/format';
+import { PageHeader, Empty, Badge, Flash } from '@/components/ui';
+import { addDays, dateLong, fullName, isoWeekday, parseDate, time, todayISO } from '@/lib/format';
+import { lessonPath } from '@/lib/lessons';
 import { slotOccursOn } from '@/lib/schedule';
 
 export const metadata = { title: 'Prisustvo' };
 
-export default async function AttendanceList({ searchParams }: { searchParams: Promise<{ datum?: string }> }) {
+export default async function AttendanceList({ searchParams }: { searchParams: Promise<{ datum?: string; ok?: string; err?: string }> }) {
   const ctx = await requireOrg();
   const sp = await searchParams;
   const date = parseDate(sp.datum);
@@ -21,19 +22,21 @@ export default async function AttendanceList({ searchParams }: { searchParams: P
       .eq('weekday', wd)
       .eq('groups.active', true)
       .order('start_time'),
-    supabase.from('sessions').select('id, group_id, start_time, end_time, status, makeup_for, attendance(status), groups(id, name, color, group_members(student_id))').eq('org_id', ctx.org.id).eq('date', date),
+    supabase.from('sessions').select('id, group_id, start_time, end_time, status, makeup_for, makeup_student_id, attendance(status), groups(id, name, color, group_members(student_id)), students!sessions_makeup_student_id_fkey(first_name, last_name)').eq('org_id', ctx.org.id).eq('date', date),
   ]);
   type S = { id: string; start_time: string; end_time: string; recurrence: string | null; anchor_date: string | null; rooms: { name: string } | null; groups: { id: string; name: string; color: string; group_members: { student_id: string }[] } };
-  type Se = { id: string; group_id: string; start_time: string; end_time: string | null; status: string; makeup_for: string | null; attendance: { status: string }[]; groups: { id: string; name: string; color: string; group_members: { student_id: string }[] } | null };
+  type Se = { id: string; group_id: string; start_time: string; end_time: string | null; status: string; makeup_for: string | null; makeup_student_id: string | null; attendance: { status: string }[]; groups: { id: string; name: string; color: string; group_members: { student_id: string }[] } | null; students: { first_name: string; last_name: string } | null };
   const list = ((slots ?? []) as unknown as S[]).filter((s) => slotOccursOn(date, { ...s, weekday: wd }));
   const sess = (sessions ?? []) as unknown as Se[];
-  const find = (s: S) => sess.find((x) => x.group_id === s.groups.id && x.start_time.slice(0, 5) === s.start_time.slice(0, 5));
-  // Časovi van rasporeda (nadoknade) za ovaj dan
-  const extra = sess.filter((x) => x.groups && !list.some((s) => s.groups.id === x.group_id && s.start_time.slice(0, 5) === x.start_time.slice(0, 5)));
+  const individual = (x: Se) => !!x.makeup_student_id;
+  const find = (s: S) => sess.find((x) => !individual(x) && x.group_id === s.groups.id && x.start_time.slice(0, 5) === s.start_time.slice(0, 5));
+  // Časovi van rasporeda i individualne nadoknade (mogu u isti termin kao čas grupe)
+  const extra = sess.filter((x) => x.groups && (individual(x) || !list.some((s) => s.groups.id === x.group_id && s.start_time.slice(0, 5) === x.start_time.slice(0, 5))));
 
   return (
     <>
       <PageHeader title="Prisustvo" subtitle={dateLong(date)} />
+      <Flash ok={sp.ok === 'obrisan' ? 'Čas je obrisan, zajedno sa prisustvom. Broj časova u paketu se računa iznova.' : undefined} err={sp.err} />
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <Link href={`/prisustvo?datum=${addDays(date, -1)}`} className="btn btn-sm btn-soft">← Juče</Link>
         {date !== todayISO() && <Link href="/prisustvo" className="btn btn-sm btn-soft">Danas</Link>}
@@ -46,16 +49,16 @@ export default async function AttendanceList({ searchParams }: { searchParams: P
       {extra.length > 0 && (
         <div className="mb-3 flex flex-col gap-3">
           {extra.map((x) => (
-            <Link key={x.id} href={`/prisustvo/${x.group_id}?datum=${date}&vreme=${time(x.start_time)}`} className="card flex items-center gap-4 p-4" style={{ borderLeft: `5px solid ${x.groups!.color}` }}>
+            <Link key={x.id} href={lessonPath(x.group_id, date, x.start_time, x.makeup_student_id)} className="card flex items-center gap-4 p-4" style={{ borderLeft: `5px solid ${x.groups!.color}` }}>
               <div className="w-14 shrink-0 text-center">
                 <div className="text-[18px] font-extrabold tabular-nums text-ink">{time(x.start_time)}</div>
                 {x.end_time && <div className="text-[11px] font-bold text-mut">{time(x.end_time)}</div>}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[16px] font-extrabold text-ink">{x.groups!.name}</div>
-                <div className="text-[13px] font-semibold text-mut">{x.makeup_for ? 'Nadoknada' : 'Dodatni čas'} · {x.groups!.group_members.length} učenika</div>
+                <div className="text-[13px] font-semibold text-mut">{x.makeup_student_id ? `${x.makeup_for ? 'Nadoknada' : 'Dodatni čas'}${x.students ? ` · ${fullName(x.students)}` : ''}` : `${x.makeup_for ? 'Nadoknada' : 'Dodatni čas'} · ${x.groups!.group_members.length} učenika`}</div>
               </div>
-              {x.status === 'planned' ? <span className="btn btn-sm">Upiši</span> : x.status === 'cancelled' ? <Badge tone="gray">Otkazan</Badge> : <Badge tone="ok">{x.attendance.filter((a) => a.status === 'present').length}/{x.groups!.group_members.length}</Badge>}
+              {x.status === 'planned' ? <span className="btn btn-sm">Upiši</span> : x.status === 'cancelled' ? <Badge tone="gray">Otkazan</Badge> : <Badge tone="ok">{x.attendance.filter((a) => a.status === 'present').length}/{x.makeup_student_id ? 1 : x.groups!.group_members.length}</Badge>}
             </Link>
           ))}
         </div>
@@ -71,7 +74,7 @@ export default async function AttendanceList({ searchParams }: { searchParams: P
             return (
               <Link
                 key={s.id}
-                href={`/prisustvo/${s.groups.id}?datum=${date}&vreme=${time(s.start_time)}`}
+                href={lessonPath(s.groups.id, date, s.start_time)}
                 className="card flex items-center gap-4 p-4 transition hover:shadow-md"
                 style={{ borderLeft: `5px solid ${s.groups.color}` }}
               >

@@ -152,12 +152,45 @@ export async function lowPackages(db: SupabaseClient, orgId: string, today: stri
   return (await packageBalances(db, orgId, today)).filter((b) => !b.expired && b.remaining <= 1).sort((a, b) => a.remaining - b.remaining || a.name.localeCompare(b.name, 'sr'));
 }
 
+// Najraniji automatski istek paketa koji pokriva datum propuštenog ili otkazanog časa. null = nema takvog roka.
+export async function makeupDeadline(db: SupabaseClient, orgId: string, groupId: string, originalDate: string): Promise<string | null> {
+  const { data: pkgs } = await db.from('class_packages').select('expires_at, purchased_at, auto_expires').eq('group_id', groupId).eq('org_id', orgId);
+  const limits = (pkgs ?? [])
+    .filter((p) => p.auto_expires && p.expires_at && p.purchased_at <= originalDate && p.expires_at >= originalDate)
+    .map((p) => p.expires_at as string)
+    .sort();
+  return limits[0] ?? null;
+}
+
+// Brisanje otkazanog časa skida produženje roka koje je taj čas doneo. Vraća stare datume ako brisanje časa ne uspe.
+export async function rollbackPackageExtensions(db: SupabaseClient, orgId: string, sessionId: string): Promise<{ class_package_id: string; expires_at: string }[]> {
+  const { data: exts } = await db.from('package_extensions').select('class_package_id').eq('session_id', sessionId).eq('org_id', orgId);
+  const ids = (exts ?? []).map((e) => e.class_package_id);
+  if (!ids.length) return [];
+  const { data: pkgs } = await db.from('class_packages').select('id, expires_at').in('id', ids).eq('org_id', orgId);
+  const changed: { class_package_id: string; expires_at: string }[] = [];
+  for (const p of pkgs ?? []) {
+    if (!p.expires_at) continue;
+    changed.push({ class_package_id: p.id, expires_at: p.expires_at });
+    await db.from('class_packages').update({ expires_at: addDays(p.expires_at, -7) }).eq('id', p.id).eq('org_id', orgId);
+  }
+  await db.from('package_extensions').delete().eq('session_id', sessionId).eq('org_id', orgId);
+  return changed;
+}
+
+export async function restorePackageExtensions(db: SupabaseClient, orgId: string, sessionId: string, changed: { class_package_id: string; expires_at: string }[]): Promise<void> {
+  for (const p of changed) {
+    await db.from('class_packages').update({ expires_at: p.expires_at }).eq('id', p.class_package_id).eq('org_id', orgId);
+    await db.from('package_extensions').insert({ class_package_id: p.class_package_id, session_id: sessionId, org_id: orgId });
+  }
+}
+
 // Otkazan čas bez zakazane nadoknade produžava automatski istek za 7 dana. Kad se nadoknada zakaže, produženje se povlači.
 export async function syncPackageExtension(db: SupabaseClient, orgId: string, sessionId: string): Promise<void> {
   const { data: session } = await db.from('sessions').select('id, group_id, date, status').eq('id', sessionId).eq('org_id', orgId).maybeSingle();
   if (!session) return;
   const [{ data: makeups }, { data: pkgs }, { data: exts }, { data: slots }] = await Promise.all([
-    db.from('sessions').select('id').eq('makeup_for', sessionId).limit(1),
+    db.from('sessions').select('id').eq('makeup_for', sessionId).is('makeup_student_id', null).limit(1),
     db.from('class_packages').select('id, purchased_at, expires_at, auto_expires, classes_total').eq('org_id', orgId).eq('group_id', session.group_id),
     db.from('package_extensions').select('class_package_id').eq('session_id', sessionId),
     db.from('schedule_slots').select('recurrence').eq('group_id', session.group_id),
