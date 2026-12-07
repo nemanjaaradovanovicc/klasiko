@@ -178,14 +178,17 @@ describe('paketi i porodice', () => {
     expect(await fails(TEA_A, `insert into lesson_packages (org_id, name, lessons, price, currency) values ('${ORG_A}', '10 časova', 10, 250, 'EUR')`)).toBe(true);
     expect(await fails(OWN_A, `insert into lesson_packages (org_id, name, lessons, price, currency) values ('${ORG_A}', '10 časova', 10, 250, 'EUR')`)).toBe(false);
   });
-  it('predavač upisuje paket samo svojoj grupi i vidi samo zaduženja paketa', async () => {
+  it('predavač upisuje paket samo svojoj grupi, a vidi samo zaduženja svojih grupa', async () => {
     expect(await fails(TEA_A, `insert into class_packages (org_id, group_id, student_id, classes_total, price, currency) values ('${ORG_A}', '${G_A}', '${ST_A}', 10, 250, 'EUR')`)).toBe(false);
     expect(await fails(TEA_A, `insert into class_packages (org_id, group_id, student_id, classes_total) values ('${ORG_A}', '${G_A2}', '${ST_A2}', 8)`)).toBe(true);
     expect(await fails(TEA_A, `insert into charges (org_id, student_id, group_id, period, amount, kind) values ('${ORG_A}', '${ST_A}', '${G_A}', '2026-08', 100, 'monthly')`)).toBe(true);
     expect(await fails(TEA_A, `insert into charges (org_id, student_id, group_id, period, amount, currency, kind) values ('${ORG_A}', '${ST_A}', '${G_A}', '2026-08', 250, 'EUR', 'package')`)).toBe(false);
-    const kinds = await as<{ kind: string }>(TEA_A, 'select kind from charges');
-    expect(kinds.length).toBeGreaterThan(0);
-    expect(kinds.every((r) => r.kind === 'package')).toBe(true);
+    // Od 013 predavač vidi i članarinu svoje grupe, ali ne zaduženja bez grupe ni tuđih grupa.
+    const seen = await as<{ group_id: string | null }>(TEA_A, 'select group_id from charges');
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((r) => r.group_id === G_A)).toBe(true);
+    const all = await as<{ n: number }>(OWN_A, `select count(*)::int as n from charges where group_id is distinct from '${G_A}'`);
+    expect(all[0].n).toBeGreaterThan(0);
   });
   it('izmena tuđeg paketa ne prolazi, a paket druge škole ne može da se poveže', async () => {
     const [{ id: other }] = await as<{ id: string }>(OWN_A, `insert into class_packages (org_id, group_id, student_id, classes_total) values ('${ORG_A}', '${G_A2}', '${ST_A2}', 4) returning id`);
@@ -381,5 +384,52 @@ describe('individualna nadoknada i zapažanje', () => {
     await as(OWN_A, `update attendance set note = 'Još bolje' where session_id = '${id}' and student_id = '${ST_A}'`);
     const [after] = await as<{ attendance_updated_at: string | null; note: string }>(OWN_A, `select s.attendance_updated_at, a.note from sessions s join attendance a on a.session_id = s.id where s.id = '${id}'`);
     expect(after).toEqual({ attendance_updated_at: null, note: 'Još bolje' });
+  });
+});
+
+describe('ispravke predavača (013)', () => {
+  it('predavač menja termin svoje grupe, ali ne tuđe i ne dodaje nove', async () => {
+    const [own] = await as<{ id: string }>(OWN_A, `insert into schedule_slots (org_id, group_id, weekday, start_time, end_time) values ('${ORG_A}', '${G_A}', 1, '17:00', '18:00') returning id`);
+    const [other] = await as<{ id: string }>(OWN_A, `insert into schedule_slots (org_id, group_id, weekday, start_time, end_time) values ('${ORG_A}', '${G_A2}', 2, '17:00', '18:00') returning id`);
+    expect(await as(TEA_A, `update schedule_slots set start_time = '17:30' where id = '${own.id}' returning id`)).toHaveLength(1);
+    expect(await as(TEA_A, `update schedule_slots set start_time = '17:30' where id = '${other.id}' returning id`)).toHaveLength(0);
+    expect(await fails(TEA_A, `update schedule_slots set group_id = '${G_A2}' where id = '${own.id}'`)).toBe(true);
+    expect(await fails(TEA_A, `insert into schedule_slots (org_id, group_id, weekday, start_time, end_time) values ('${ORG_A}', '${G_A}', 3, '17:00', '18:00')`)).toBe(true);
+    expect(await as(TEA_A, `delete from schedule_slots where id = '${own.id}' returning id`)).toHaveLength(0);
+  });
+  it('predavač menja i briše obaveštenje svoje grupe, ali ne obaveštenje svima', async () => {
+    const [mine] = await as<{ id: string }>(OWN_A, `insert into announcements (org_id, group_id, title) values ('${ORG_A}', '${G_A}', 'grupa') returning id`);
+    const [all] = await as<{ id: string }>(OWN_A, `insert into announcements (org_id, title) values ('${ORG_A}', 'svima') returning id`);
+    expect(await as(TEA_A, `update announcements set title = 'izmena' where id = '${mine.id}' returning id`)).toHaveLength(1);
+    expect(await fails(TEA_A, `update announcements set group_id = null where id = '${mine.id}'`)).toBe(true);
+    expect(await as(TEA_A, `update announcements set title = 'izmena' where id = '${all.id}' returning id`)).toHaveLength(0);
+    expect(await as(TEA_A, `delete from announcements where id = '${all.id}' returning id`)).toHaveLength(0);
+    expect(await as(TEA_A, `delete from announcements where id = '${mine.id}' returning id`)).toHaveLength(1);
+  });
+  it('predavač vidi članarinu svoje grupe, upisuje i ispravlja uplatu, ali ne briše', async () => {
+    const [mine] = await as<{ id: string }>(OWN_A, `insert into charges (org_id, student_id, group_id, period, amount, kind) values ('${ORG_A}', '${ST_A}', '${G_A}', '2026-05', 100, 'monthly') returning id`);
+    const [other] = await as<{ id: string }>(OWN_A, `insert into charges (org_id, student_id, group_id, period, amount, kind) values ('${ORG_A}', '${ST_A2}', '${G_A2}', '2026-05', 100, 'monthly') returning id`);
+    const seen = await as<{ id: string }>(TEA_A, `select id from charges where period = '2026-05'`);
+    expect(seen.map((r) => r.id)).toEqual([mine.id]);
+    const [pay] = await as<{ id: string }>(TEA_A, `insert into payments (org_id, student_id, charge_id, amount) values ('${ORG_A}', '${ST_A}', '${mine.id}', 40) returning id`);
+    expect(await as(TEA_A, `update payments set amount = 50 where id = '${pay.id}' returning id`)).toHaveLength(1);
+    expect(await fails(TEA_A, `update payments set charge_id = null where id = '${pay.id}'`)).toBe(true);
+    expect(await as(TEA_A, `delete from payments where id = '${pay.id}' returning id`)).toHaveLength(0);
+    expect(await fails(TEA_A, `insert into payments (org_id, student_id, charge_id, amount) values ('${ORG_A}', '${ST_A2}', '${other.id}', 40)`)).toBe(true);
+    expect(await fails(TEA_A, `insert into payments (org_id, student_id, charge_id, amount) values ('${ORG_A}', '${ST_A2}', '${mine.id}', 40)`)).toBe(true);
+    expect(await fails(TEA_A, `insert into payments (org_id, student_id, charge_id, amount) values ('${ORG_A}', '${ST_A}', null, 40)`)).toBe(true);
+  });
+  it('predavač premešta i briše čas svoje grupe, ali ne tuđe', async () => {
+    const [mine] = await as<{ id: string }>(OWN_A, `insert into sessions (org_id, group_id, date, start_time, status) values ('${ORG_A}', '${G_A}', '2026-05-04', '18:00', 'held') returning id`);
+    const [other] = await as<{ id: string }>(OWN_A, `insert into sessions (org_id, group_id, date, start_time, status) values ('${ORG_A}', '${G_A2}', '2026-05-04', '18:00', 'held') returning id`);
+    expect(await as(TEA_A, `update sessions set date = '2026-05-05' where id = '${mine.id}' returning id`)).toHaveLength(1);
+    expect(await as(TEA_A, `update sessions set date = '2026-05-05' where id = '${other.id}' returning id`)).toHaveLength(0);
+    expect(await as(TEA_A, `delete from sessions where id = '${other.id}' returning id`)).toHaveLength(0);
+    expect(await as(TEA_A, `delete from sessions where id = '${mine.id}' returning id`)).toHaveLength(1);
+  });
+  it('predavač menja svoje ime, ali ne i ulogu', async () => {
+    await as(TEA_A, `update profiles set full_name = 'Nova Predavačica', role = 'owner' where id = '${TEA_A}'`);
+    const [p] = await as<{ full_name: string; role: string }>(OWN_A, `select full_name, role from profiles where id = '${TEA_A}'`);
+    expect(p).toEqual({ full_name: 'Nova Predavačica', role: 'teacher' });
   });
 });

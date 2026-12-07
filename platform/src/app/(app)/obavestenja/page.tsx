@@ -16,6 +16,9 @@ export default async function AnnouncementsPage({ searchParams }: { searchParams
     supabase.from('announcements').select('id, title, body, created_at, group_id, groups(name)').eq('org_id', ctx.org.id).order('created_at', { ascending: false }).limit(50),
     supabase.from('groups').select('id, name').eq('org_id', ctx.org.id).eq('active', true).order('name'),
   ]);
+  // Predavaču RLS vraća samo njegove grupe, pa sme da menja obaveštenja tih grupa.
+  const ownGroups = new Set((groups ?? []).map((g) => g.id));
+  const canEdit = (groupId: string | null) => ctx.isOwner || (!!groupId && ownGroups.has(groupId));
   const rows = (list ?? []) as unknown as { id: string; title: string; body: string | null; created_at: string; group_id: string | null; groups: { name: string } | null }[];
   return (
     <>
@@ -34,16 +37,16 @@ export default async function AnnouncementsPage({ searchParams }: { searchParams
               {n.body && <p className="mt-1 whitespace-pre-line text-[14px] font-medium text-ink-2">{n.body}</p>}
               <div className="mt-2 flex items-center justify-between gap-2 text-[12px] font-semibold text-mut">
                 <span>{dateSr(n.created_at.slice(0, 10))}</span>
-                {ctx.isOwner && <form action={deleteAnnouncement}><input type="hidden" name="id" value={n.id} /><ConfirmButton message="Obrisati obaveštenje?" className="font-bold text-coral-dark hover:underline">obriši</ConfirmButton></form>}
+                {canEdit(n.group_id) && <form action={deleteAnnouncement}><input type="hidden" name="id" value={n.id} /><ConfirmButton message="Obrisati obaveštenje?" className="font-bold text-coral-dark hover:underline">obriši</ConfirmButton></form>}
               </div>
-              {ctx.isOwner && (
+              {canEdit(n.group_id) && (
                 <details className="mt-2">
                   <summary className="cursor-pointer text-[13px] font-bold text-brand">Izmeni</summary>
                   <form action={updateAnnouncement} className="mt-2 flex flex-col gap-2">
                     <input type="hidden" name="id" value={n.id} />
                     <label className="block"><span className="label">Kome</span>
-                      <select name="group_id" className="input" defaultValue={n.group_id ?? ''}>
-                        <option value="">Svim roditeljima</option>
+                      <select name="group_id" className="input" defaultValue={n.group_id ?? ''} required={!ctx.isOwner}>
+                        {ctx.isOwner && <option value="">Svim roditeljima</option>}
                         {(groups ?? []).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
                       </select>
                     </label>

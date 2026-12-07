@@ -38,6 +38,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       { href: '/prisustvo', label: 'Prisustvo', icon: 'CheckSquare', mobile: true },
       { href: '/ucenici', label: 'Učenici', icon: 'Users' },
       { href: '/paketi', label: 'Paketi', icon: 'Package', mobile: true },
+      { href: '/uplate', label: 'Uplate', icon: 'Wallet' },
       { href: '/probni', label: 'Probni časovi', icon: 'Sparkles' },
       { href: '/raspored', label: 'Raspored', icon: 'CalendarDays' },
       { href: '/grupe', label: 'Moje grupe', icon: 'UsersRound', mobile: true },
@@ -79,7 +80,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="flex flex-col gap-2">
       <Link href="/lozinka" className="block rounded-xl px-3 py-2 text-[13px] font-semibold text-white/70 hover:bg-white/10">
         <span className="block truncate font-extrabold text-white">{ctx.profile.full_name || ctx.email}</span>
-        {ROLE_LABEL[ctx.profile.role]} · promeni lozinku
+        {ROLE_LABEL[ctx.profile.role]} · ime i lozinka
       </Link>
       <LogoutButton dark />
     </div>
@@ -87,7 +88,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const mobileFooter = (
     <div className="flex flex-col gap-2">
       <Link href="/lozinka" className="rounded-xl bg-soft px-3 py-2.5 text-[14px] font-bold text-ink">
-        {ctx.profile.full_name || ctx.email} · promeni lozinku
+        {ctx.profile.full_name || ctx.email} · ime i lozinka
       </Link>
       <LogoutButton />
     </div>

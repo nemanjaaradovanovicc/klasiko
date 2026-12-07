@@ -4,11 +4,24 @@ Next.js 16, React 19, Supabase (Postgres, Auth, RLS), Vercel.
 
 ## Objava izmena
 
-1. U Supabase SQL Editoru redom pokreni migracije koje još nisu pokrenute (poslednja je `supabase/migrations/007_probni_casovi.sql`). Mogu bezbedno više puta. Prvo ih pokreni, pa tek onda objavi kod. Nove promenljive okruženja nisu potrebne: dnevni cron i mejl ostaju kako jesu.
+1. U Supabase SQL Editoru redom pokreni migracije koje još nisu pokrenute (poslednja je `supabase/migrations/013_predavac_ispravke.sql`). Mogu bezbedno više puta. Prvo ih pokreni, pa tek onda objavi kod. Nove promenljive okruženja nisu potrebne: dnevni cron i mejl ostaju kako jesu.
 2. Opciono, u Vercelu dodaj `CRON_SECRET` (dugačak slučajan niz) ako želiš automatska mesečna zaduženja. Bez njega se opcija ne prikazuje, a zaduženja se prave dugmetom na stranici Uplate.
 3. Objavi kod. Dnevni posao je u `vercel.json` (svako jutro u 7 ili 8 po Beogradu).
 
 Migracija sadrži i jednu izmenu starih podataka: časovi upisani na vlasnika ili admina prebacuju se na predavača grupe, jer je ranije svaki čas išao na onoga ko je upisao prisustvo. Ako je vlasnik stvarno držao neki čas, izmeni predavača pri upisu prisustva.
+
+## Šta sme predavač
+
+Predavač radi samo sa grupama koje predaje (on je predavač grupe) i sa učenicima iz tih grupa. Pored prisustva, zapažanja i probnih časova sme i:
+
+- **Učenik → „Poslednji časovi” i „Nadoknade”:** vidi časove iz svojih grupa sa beleškom i zapažanjem, zakazuje i otkazuje nadoknadu ili dodatni čas.
+- **Prisustvo → čas → „Premesti čas” i „Obriši čas”.**
+- **Uplate:** vidi zaduženja učenika iz svojih grupa, evidentira uplatu i menja je u „Detalji” (iznos, datum, način, beleška). Ne briše uplate, ne upisuje avans i ne pravi zaduženja; izvod iz banke i „Ko duguje” ostaju vlasniku.
+- **Obaveštenja → „Izmeni” i „obriši”** za obaveštenja svoje grupe. Obaveštenja „svim roditeljima” menja samo vlasnik.
+- **Grupe → grupa → Termini → „Izmeni”**, ili klik na termin u Rasporedu. Dodavanje i brisanje termina ostaje vlasniku.
+- **Svoje ime:** klik na ime dole levo → „Ime i lozinka”. Sale i imena drugih članova tima menja vlasnik u Podešavanjima.
+
+Pravila su i u bazi (migracija 013), ne samo u ekranima.
 
 ## Rad bez mejla
 

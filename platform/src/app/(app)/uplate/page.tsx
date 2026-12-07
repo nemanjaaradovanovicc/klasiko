@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { requireOwner } from '@/lib/auth';
+import { requireOrg } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { PageHeader, Flash, Stat, Badge, Empty } from '@/components/ui';
 import { currentPeriod, formatMoney, formatTotals, moneyCurrency, parsePeriod, periodLabel, shiftPeriod, fullName, dateSr, todayISO } from '@/lib/format';
@@ -16,7 +16,9 @@ export const metadata = { title: 'Uplate' };
 const METHOD: Record<string, string> = { cash: 'Gotovina', bank: 'Račun', card: 'Kartica', other: 'Drugo' };
 
 export default async function PaymentsPage({ searchParams }: { searchParams: Promise<{ mesec?: string; prikaz?: string; ok?: string; err?: string }> }) {
-  const ctx = await requireOwner();
+  const ctx = await requireOrg();
+  // Predavač vidi zaduženja svojih grupa (RLS) i sme da evidentira i ispravi uplatu. Ostalo je kod vlasnika.
+  const owner = ctx.isOwner;
   const sp = await searchParams;
   const period = parsePeriod(sp.mesec);
   const filter = sp.prikaz ?? 'sve';
@@ -59,7 +61,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
     <>
       <PageHeader
         title="Uplate"
-        subtitle={label}
+        subtitle={owner ? label : `${label} · tvoje grupe`}
         actions={
           <>
             <Link href={`/uplate?mesec=${shiftPeriod(period, -1)}`} className="btn btn-soft">←</Link>
@@ -78,14 +80,14 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        {!ctx.org.packages_only && (
+        {owner && !ctx.org.packages_only && (
           <form action={generateCharges}>
             <input type="hidden" name="period" value={period} />
             <button className="btn">Napravi zaduženja za {label.toLowerCase()}</button>
           </form>
         )}
-        <Link href="/uplate/izvod" className="btn btn-soft">Uvezi izvod iz banke</Link>
-        <Link href="/uplate/dugovanja" className="btn btn-soft">Ko duguje</Link>
+        {owner && <Link href="/uplate/izvod" className="btn btn-soft">Uvezi izvod iz banke</Link>}
+        {owner && <Link href="/uplate/dugovanja" className="btn btn-soft">Ko duguje</Link>}
         <div className="ml-auto flex gap-1 rounded-full bg-white p-1 ring-1 ring-line">
           {[['sve', 'Sve'], ['neplaceno', 'Neplaćeno'], ['placeno', 'Plaćeno']].map(([v, l]) => (
             <Link key={v} href={`/uplate?mesec=${period}&prikaz=${v}`} className={`rounded-full px-3 py-1.5 text-[13px] font-extrabold ${filter === v ? 'bg-brand text-white' : 'text-mut hover:text-brand'}`}>{l}</Link>
@@ -94,7 +96,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
       </div>
 
       {rows.length === 0 ? (
-        <Empty title="Nema zaduženja za ovaj mesec" text={ctx.org.packages_only ? 'Dodatno zaduženje ili rate dodaš ispod, a pakete na stranici Paketi.' : 'Klikni „Napravi zaduženja” i Klasiko će svakom aktivnom učeniku u grupi obračunati članarinu po ceni grupe, uz popuste.'} />
+        <Empty title="Nema zaduženja za ovaj mesec" text={!owner ? 'Ovde su zaduženja učenika iz tvojih grupa. Zaduženja pravi vlasnik škole.' : ctx.org.packages_only ? 'Dodatno zaduženje ili rate dodaš ispod, a pakete na stranici Paketi.' : 'Klikni „Napravi zaduženja” i Klasiko će svakom aktivnom učeniku u grupi obračunati članarinu po ceni grupe, uz popuste.'} />
       ) : (
         <div className="flex flex-col gap-2">
           {shown.map((r) => {
@@ -145,7 +147,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                     )}
                   </div>
                 )}
-                {(r.payments.length > 0 || !r.done) && (
+                {(r.payments.length > 0 || (owner && !r.done)) && (
                   <details className="mt-2">
                     <summary className="cursor-pointer text-[12px] font-bold text-mut">Detalji</summary>
                     <ul className="mt-2 flex flex-col gap-1">
@@ -153,11 +155,13 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                         <li key={p.id} className="rounded-xl bg-soft px-3 py-2 text-[13px] font-semibold text-ink-2">
                           <div className="flex items-center justify-between gap-2">
                             <span>{dateSr(p.paid_at)} · {METHOD[p.method]} · {formatMoney(p.amount, r.currency)}{p.note ? ` · ${p.note}` : ''}</span>
-                            <form action={deletePayment}>
-                              <input type="hidden" name="period" value={period} />
-                              <input type="hidden" name="id" value={p.id} />
-                              <ConfirmButton message={`Obrisati uplatu od ${formatMoney(p.amount, r.currency)}?`} className="text-coral-dark hover:underline">obriši</ConfirmButton>
-                            </form>
+                            {owner && (
+                              <form action={deletePayment}>
+                                <input type="hidden" name="period" value={period} />
+                                <input type="hidden" name="id" value={p.id} />
+                                <ConfirmButton message={`Obrisati uplatu od ${formatMoney(p.amount, r.currency)}?`} className="text-coral-dark hover:underline">obriši</ConfirmButton>
+                              </form>
+                            )}
                           </div>
                           <form action={updatePayment} className="mt-2 flex flex-wrap items-center gap-2">
                             <input type="hidden" name="period" value={period} />
@@ -176,13 +180,13 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                         </li>
                       ))}
                     </ul>
-                    <form action={updateCharge} className="mt-2 flex flex-wrap items-center gap-2">
+                    {owner && <form action={updateCharge} className="mt-2 flex flex-wrap items-center gap-2">
                       <input type="hidden" name="period" value={period} />
                       <input type="hidden" name="id" value={r.id} />
                       <input name="amount" type="number" min={0} step="1" defaultValue={r.amount} className="input h-8 w-28 text-sm" />
                       <button className="btn btn-sm btn-soft h-8">Izmeni iznos</button>
                       <ConfirmButton name="delete" value="1" message={`Obrisati zaduženje za ${fullName(s)}?`} className="btn btn-sm btn-ghost h-8 text-coral-dark">Obriši zaduženje</ConfirmButton>
-                    </form>
+                    </form>}
                   </details>
                 )}
               </div>
@@ -191,6 +195,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
         </div>
       )}
 
+      {owner && <>
       <details className="card mt-6 p-5">
         <summary className="cursor-pointer text-[15px] font-extrabold text-ink">+ Dodatno zaduženje (oprema, takmičenje, ispit...)</summary>
         <form action={addCharge} className="mt-4 grid gap-3 sm:grid-cols-4">
@@ -226,6 +231,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
           <div className="sm:col-span-4"><button className="btn btn-soft">Napravi rate</button></div>
         </form>
       </details>
+      </>}
     </>
   );
 }
