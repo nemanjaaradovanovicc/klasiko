@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { requireOrg, requireOwner } from '@/lib/auth';
+import { requireOrg } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { emailEnabled, sendEmail } from '@/lib/email';
 import { fetchAll } from '@/lib/supabase/fetch-all';
@@ -38,16 +38,20 @@ export async function createAnnouncement(fd: FormData) {
   redirect('/obavestenja?ok=' + encodeURIComponent(`Obaveštenje je objavljeno i vidi se na linku za roditelje.${mailed ? ` Poslato mejlova: ${mailed}.` : ''}`));
 }
 
+// Vlasnik menja sva obaveštenja, predavač samo obaveštenja za grupe koje predaje (RLS ann_teacher_update).
 export async function updateAnnouncement(fd: FormData) {
-  const ctx = await requireOwner();
+  const ctx = await requireOrg();
   const id = String(fd.get('id') || '');
   const title = String(fd.get('title') || '').trim().slice(0, 140);
   const body = String(fd.get('body') || '').trim().slice(0, 4000);
   const groupId = String(fd.get('group_id') || '') || null;
   if (!title) redirect('/obavestenja?err=' + encodeURIComponent('Unesi naslov.'));
+  if (!ctx.isOwner && !groupId) redirect('/obavestenja?err=' + encodeURIComponent('Izaberi grupu.'));
   const supabase = await createClient();
   if (groupId) {
-    const { data: group } = await supabase.from('groups').select('id').eq('id', groupId).eq('org_id', ctx.org.id).maybeSingle();
+    let q = supabase.from('groups').select('id').eq('id', groupId).eq('org_id', ctx.org.id);
+    if (!ctx.isOwner) q = q.eq('teacher_id', ctx.userId);
+    const { data: group } = await q.maybeSingle();
     if (!group) redirect('/obavestenja?err=' + encodeURIComponent('Grupa nije pronađena.'));
   }
   const { data, error } = await supabase.from('announcements').update({ title, body: body || null, group_id: groupId }).eq('id', id).eq('org_id', ctx.org.id).select('id').maybeSingle();
@@ -59,7 +63,8 @@ export async function updateAnnouncement(fd: FormData) {
 export async function deleteAnnouncement(fd: FormData) {
   const ctx = await requireOrg();
   const supabase = await createClient();
-  const { error } = await supabase.from('announcements').delete().eq('id', String(fd.get('id'))).eq('org_id', ctx.org.id);
+  const { data, error } = await supabase.from('announcements').delete().eq('id', String(fd.get('id'))).eq('org_id', ctx.org.id).select('id');
   revalidatePath('/obavestenja');
-  redirect('/obavestenja?' + (error ? 'err=' + encodeURIComponent(error.message) : 'ok=' + encodeURIComponent('Obaveštenje je obrisano.')));
+  const err = error?.message ?? (!data?.length ? 'Obaveštenje nije obrisano. Predavač briše samo obaveštenja svojih grupa.' : null);
+  redirect('/obavestenja?' + (err ? 'err=' + encodeURIComponent(err) : 'ok=' + encodeURIComponent('Obaveštenje je obrisano.')));
 }

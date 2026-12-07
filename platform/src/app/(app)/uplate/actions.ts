@@ -3,7 +3,7 @@
 import { createHash } from 'crypto';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { requireOwner } from '@/lib/auth';
+import { requireOrg, requireOwner } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { formatMoney, isISODate, isPeriod, moneyCurrency, todayISO } from '@/lib/format';
 import { matchRows, statementKeys, type Allocation, type StatementRow, type MatchResult } from '@/lib/match';
@@ -93,8 +93,9 @@ export async function createInstallments(fd: FormData) {
   redirect(back(first, error ? 'err=' + encodeURIComponent(error.message) : 'ok=' + encodeURIComponent(`Napravljeno ${rows.length} rata za ${students.length} učenika.`)));
 }
 
+// Vlasnik, ili predavač za zaduženje iz svoje grupe (RLS). Predavač ne upisuje avans.
 export async function recordPayment(fd: FormData) {
-  const ctx = await requireOwner();
+  const ctx = await requireOrg();
   const period = String(fd.get('period'));
   if (!isPeriod(period)) redirect('/uplate');
   const chargeId = String(fd.get('charge_id'));
@@ -105,6 +106,7 @@ export async function recordPayment(fd: FormData) {
   const remaining = cents(Math.max(0, Number(ch.amount) - paid));
   const amount = money(fd.get('amount')) ?? remaining;
   if (!(amount > 0)) redirect(back(period, 'err=' + encodeURIComponent('Zaduženje je već plaćeno.')));
+  if (!ctx.isOwner && amount > remaining) redirect(back(period, 'err=' + encodeURIComponent(`Iznos je veći od preostalog duga (${formatMoney(remaining, ch.currency)}). Avans upisuje vlasnik škole.`)));
   const method = ['cash', 'bank', 'card', 'other'].includes(String(fd.get('method'))) ? String(fd.get('method')) : 'bank';
   const paidAtRaw = String(fd.get('paid_at') || '');
   const currency = ch.currency || 'RSD';
@@ -121,8 +123,9 @@ export async function recordPayment(fd: FormData) {
   redirect(back(period, error ? 'err=' + encodeURIComponent(error.message) : 'ok=' + encodeURIComponent(msg)) + (fd.get('filter') ? `&prikaz=${fd.get('filter')}` : ''));
 }
 
+// Vlasnik, ili predavač za uplatu na zaduženju svoje grupe (RLS). Predavač ne pravi avans.
 export async function updatePayment(fd: FormData) {
-  const ctx = await requireOwner();
+  const ctx = await requireOrg();
   const period = String(fd.get('period'));
   const id = String(fd.get('id') || '');
   const amount = money(fd.get('amount'));
@@ -145,6 +148,7 @@ export async function updatePayment(fd: FormData) {
     const cap = cents(Math.max(0, Number(ch.amount) - others));
     const onCharge = Math.min(amount, cap);
     const extra = cents(amount - onCharge);
+    if (!ctx.isOwner && extra > 0) redirect(back(period, 'err=' + encodeURIComponent(`Iznos je veći od zaduženja (najviše ${formatMoney(cap, ch.currency)}). Avans upisuje vlasnik škole.`)));
     if (onCharge <= 0) {
       const { error } = await supabase.from('payments').update({ amount, paid_at: paidAt, method, note: note ?? 'Avans', charge_id: null }).eq('id', id).eq('org_id', ctx.org.id);
       if (error) redirect(back(period, 'err=' + encodeURIComponent(error.message)));

@@ -95,7 +95,7 @@ export default async function TakeAttendance({ params, searchParams }: { params:
         makeupStudentId={solo?.id ?? null}
       />
       )}
-      {ctx.isOwner && session && (
+      {session && (
         <Card title="Premesti čas" className="mt-6">
           <form action={moveSession} className="grid gap-3 sm:grid-cols-3 sm:items-end">
             <input type="hidden" name="id" value={session.id} />
@@ -107,7 +107,7 @@ export default async function TakeAttendance({ params, searchParams }: { params:
           </form>
         </Card>
       )}
-      {ctx.isOwner && session && session.status !== 'planned' && (
+      {session && session.status !== 'planned' && (
         <Card title="Obriši čas" className="mt-6">
           <p className="text-[14px] font-semibold text-ink-2">Briše se čas i prisustvo. Broj časova u paketu se računa iznova, bez ovog časa. Zaduženja i uplate ostaju.</p>
           <form action={deleteSession} className="mt-3">

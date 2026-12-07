@@ -2,7 +2,7 @@
 
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { requireOwner } from '@/lib/auth';
+import { requireOrg, requireOwner } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { freeSeats, slotConflicts, type SlotLike } from '@/lib/groups';
 import { audit } from '@/lib/audit';
@@ -143,8 +143,9 @@ export async function addSlot(fd: FormData) {
   redirect(`/grupe/${groupId}?` + (c.length ? 'err=' + encodeURIComponent('Termin je dodat, ali se preklapa: ' + c.join('; ') + '.') : 'ok=termin'));
 }
 
+// Vlasnik, ili predavač grupe (RLS slots_teacher_update). Dodavanje i brisanje termina ostaje vlasniku.
 export async function updateSlot(fd: FormData) {
-  const ctx = await requireOwner();
+  const ctx = await requireOrg();
   const groupId = String(fd.get('group_id'));
   const slotId = String(fd.get('id'));
   const here = (q: string) => `/grupe/${groupId}?termin=${encodeURIComponent(slotId)}&${q}#termin-${slotId}`;
@@ -157,9 +158,13 @@ export async function updateSlot(fd: FormData) {
   const supabase = await createClient();
   const { data: slot } = await supabase.from('schedule_slots').select('id').eq('id', slotId).eq('group_id', groupId).eq('org_id', ctx.org.id).maybeSingle();
   if (!slot) redirect(`/grupe/${groupId}?err=` + encodeURIComponent('Termin nije pronađen.'));
+  if (!ctx.isOwner) {
+    const { data: own } = await supabase.from('groups').select('id').eq('id', groupId).eq('org_id', ctx.org.id).eq('teacher_id', ctx.userId).maybeSingle();
+    if (!own) redirect(here('err=' + encodeURIComponent('Termin menjaš samo u grupi koju predaješ.')));
+  }
   const roomId = s(fd, 'room_id');
-  const { error } = await supabase.from('schedule_slots').update({ weekday: wd, start_time: st, end_time: et, room_id: roomId, recurrence: meta.recurrence, anchor_date: meta.anchor_date }).eq('id', slotId).eq('org_id', ctx.org.id);
-  if (error) redirect(here('err=' + encodeURIComponent(error.message)));
+  const { data: saved, error } = await supabase.from('schedule_slots').update({ weekday: wd, start_time: st, end_time: et, room_id: roomId, recurrence: meta.recurrence, anchor_date: meta.anchor_date }).eq('id', slotId).eq('group_id', groupId).eq('org_id', ctx.org.id).select('id');
+  if (error || !saved?.length) redirect(here('err=' + encodeURIComponent(error?.message || 'Termin nije sačuvan.')));
   const c = await conflictsFor(supabase, ctx.org.id, groupId, { weekday: wd, start_time: st, end_time: et, room_id: roomId, recurrence: meta.recurrence, anchor_date: meta.anchor_date });
   revalidatePath(`/grupe/${groupId}`);
   revalidatePath('/raspored');

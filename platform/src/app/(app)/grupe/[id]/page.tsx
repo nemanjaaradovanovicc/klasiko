@@ -49,6 +49,8 @@ export default async function GroupPage({ params, searchParams }: { params: Prom
   const sl = (slots ?? []) as unknown as S[];
   const today = todayISO();
   const todaySlot = sl.find((x) => slotOccursOn(today, x));
+  // Termine menja vlasnik, a i predavač ove grupe (samo izmena postojećeg termina).
+  const canEditSlots = ctx.isOwner || g.teacher_id === ctx.userId;
 
   return (
     <>
@@ -159,7 +161,7 @@ export default async function GroupPage({ params, searchParams }: { params: Prom
                         </form>
                       )}
                     </div>
-                    {ctx.isOwner && (
+                    {canEditSlots && (
                       <details className="mt-2" open={sp.termin === x.id}>
                         <summary className="cursor-pointer text-[13px] font-bold text-brand">Izmeni</summary>
                         <form action={updateSlot} className="mt-3 grid gap-3">

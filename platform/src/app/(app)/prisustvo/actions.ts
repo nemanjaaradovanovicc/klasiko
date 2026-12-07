@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { requireOrg, requireOwner } from '@/lib/auth';
+import { requireOrg } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { dateSr, isISODate, isoWeekday, time } from '@/lib/format';
 import { isGroupLessonType, lessonPath } from '@/lib/lessons';
@@ -182,13 +182,20 @@ export async function cancelMakeup(fd: FormData) {
   redirect(`${dest}${dest.includes('?') ? '&' : '?'}ok=otkazana`);
 }
 
+// Predavač menja samo časove grupa koje predaje. RLS to već čuva; ovo daje jasnu poruku.
+async function teachesGroup(supabase: Awaited<ReturnType<typeof createClient>>, ctx: { isOwner: boolean; userId: string; org: { id: string } }, groupId: string): Promise<boolean> {
+  if (ctx.isOwner) return true;
+  const { data } = await supabase.from('groups').select('id').eq('id', groupId).eq('org_id', ctx.org.id).eq('teacher_id', ctx.userId).maybeSingle();
+  return !!data;
+}
+
 function withQuery(path: string, key: string, value: string): string {
   return `${path}${path.includes('?') ? '&' : '?'}${key}=` + encodeURIComponent(value);
 }
 
 // Individualna nadoknada ili dodatni čas za jednog učenika. Ne produžava rok paketa cele grupe.
 export async function scheduleIndividualMakeup(fd: FormData) {
-  const ctx = await requireOwner();
+  const ctx = await requireOrg();
   const studentId = String(fd.get('student_id') || '');
   const missedId = String(fd.get('missed_session_id') || '');
   const date = String(fd.get('date') || '');
@@ -225,6 +232,7 @@ export async function scheduleIndividualMakeup(fd: FormData) {
   }
   const { data: group } = await supabase.from('groups').select('id, teacher_id').eq('id', groupId).eq('org_id', ctx.org.id).maybeSingle();
   if (!group) redirect(withQuery(back, 'err', 'Grupa nije pronađena.'));
+  if (!ctx.isOwner && group.teacher_id !== ctx.userId) redirect(withQuery(back, 'err', 'Nadoknadu zakazuješ samo u grupi koju predaješ.'));
   const { error } = await supabase.from('sessions').insert({
     org_id: ctx.org.id,
     group_id: groupId,
@@ -267,7 +275,7 @@ async function overlapWarnings(
 }
 
 export async function moveSession(fd: FormData) {
-  const ctx = await requireOwner();
+  const ctx = await requireOrg();
   const id = String(fd.get('id') || '');
   const date = String(fd.get('date') || '');
   const start = String(fd.get('start_time') || '');
@@ -278,6 +286,7 @@ export async function moveSession(fd: FormData) {
   if (!session || !isISODate(date) || !/^\d{2}:\d{2}$/.test(start) || (end && end <= start)) {
     redirect(withQuery(back, 'err', 'Proveri datum i vreme. Kraj mora biti posle početka.'));
   }
+  if (!(await teachesGroup(supabase, ctx, session.group_id))) redirect(withQuery(back, 'err', 'Premeštaš samo časove grupa koje predaješ.'));
   if (session.makeup_for) {
     const { data: orig } = await supabase.from('sessions').select('id, date, group_id').eq('id', session.makeup_for).eq('org_id', ctx.org.id).maybeSingle();
     if (orig) {
@@ -308,7 +317,7 @@ export async function moveSession(fd: FormData) {
 }
 
 export async function deleteSession(fd: FormData) {
-  const ctx = await requireOwner();
+  const ctx = await requireOrg();
   const id = String(fd.get('id') || '');
   const supabase = await createClient();
   const { data: session } = await supabase.from('sessions').select('id, date, status, makeup_for, group_id, start_time, makeup_student_id').eq('id', id).eq('org_id', ctx.org.id).maybeSingle();
@@ -316,6 +325,7 @@ export async function deleteSession(fd: FormData) {
   if (!session || (session.status !== 'held' && session.status !== 'cancelled')) {
     redirect(withQuery(back, 'err', 'Može da se obriše samo održan ili otkazan čas.'));
   }
+  if (!(await teachesGroup(supabase, ctx, session.group_id))) redirect(withQuery(back, 'err', 'Brišeš samo časove grupa koje predaješ.'));
   const rolled = await rollbackPackageExtensions(supabase, ctx.org.id, session.id);
   const { error } = await supabase.from('sessions').delete().eq('id', session.id).eq('org_id', ctx.org.id);
   if (error) {

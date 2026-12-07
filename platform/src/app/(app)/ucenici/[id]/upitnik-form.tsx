@@ -9,8 +9,6 @@ import {
 import type { Student } from '@/lib/types';
 import { saveQuestionnaire } from '../upitnik-actions';
 
-const OK: Record<string, string> = { upitnik: 'Upisni upitnik je sačuvan.' };
-
 export function PhotoConsentBanner({ value }: { value: string | null | undefined }) {
   const known: PhotoConsent | null = value === 'da' || value === 'ne' ? value : null;
   const box = known === 'da' ? 'bg-ok-soft' : known === 'ne' ? 'bg-coral-soft' : 'bg-soft';
@@ -116,13 +114,14 @@ export function QuestionnaireForm({ student, profile }: { student: Student; prof
 }
 
 export function TeacherStudentCard({
-  s, profile, groups, ok, err,
+  s, profile, groups, ok, err, children,
 }: {
   s: Student;
   profile: StudentProfile | null;
   groups: { id: string; name: string; color: string }[];
   ok?: string;
   err?: string;
+  children?: React.ReactNode;
 }) {
   const phone = profile?.messenger_phone || s.parent_phone || s.phone;
   return (
@@ -138,9 +137,9 @@ export function TeacherStudentCard({
           </>
         )}
       />
-      <Flash ok={ok ? OK[ok] : undefined} err={err} />
+      <Flash ok={ok} err={err} />
       <PhotoConsentBanner value={profile?.photo_consent} />
-      <p className="mb-6 text-[14px] font-semibold text-ink-2">Ovde menjaš upisni upitnik i kontakt roditelja. Članarina, popusti, paketi i uplate ostaju kod vlasnika škole.</p>
+      <p className="mb-6 text-[14px] font-semibold text-ink-2">Ovde menjaš upisni upitnik i kontakt roditelja, zakazuješ nadoknadu i vidiš poslednje časove u svojim grupama. Članarina, popusti i paketi ostaju kod vlasnika škole.</p>
       {groups.length > 0 && (
         <Card title="Grupe" className="mb-6">
           <ul className="flex flex-col gap-2">
@@ -155,6 +154,7 @@ export function TeacherStudentCard({
           </ul>
         </Card>
       )}
+      {children && <div className="mb-6 grid gap-6 xl:grid-cols-2">{children}</div>}
       <div id="upitnik" className="scroll-mt-24">
         <Card title="Upisni upitnik">
           <QuestionnaireForm student={s} profile={profile} />
