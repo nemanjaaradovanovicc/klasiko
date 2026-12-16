@@ -120,7 +120,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       )}
 
       {low.length > 0 && (
-        <Card title="Paket časova je pri kraju" className="mb-6">
+        <Card title="Paket časova je pri kraju" className="mb-6" actions={<Link href="/paketi#stanje" className="text-[13px] font-bold text-brand">Svi učenici</Link>}>
           <ul className="flex flex-col divide-y divide-line">
             {low.slice(0, 8).map((p) => (
               <li key={`${p.id}:${p.student_id}`} className="flex items-center justify-between gap-2 py-2.5">

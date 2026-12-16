@@ -4,7 +4,7 @@ import { mapStatementColumns, toAmount, toDate } from '@/lib/statement';
 import { attendanceStats, dateTimeSr, formatMoney, formatTotals, isISODate, parsePeriod, periodLabel, currentPeriod, absenceStreaks } from '@/lib/format';
 import { fixImportedPhone, intlPhone, phoneKey, waUrl } from '@/lib/phone';
 import { installmentPlan } from '@/lib/charges';
-import { allocateUsage, expiryAfterCancellations, packageBalance, packageReminderText, shouldRemindPackage, suggestedExpiry } from '@/lib/packages';
+import { allocateUsage, packageOverview, expiryAfterCancellations, packageBalance, packageReminderText, shouldRemindPackage, suggestedExpiry } from '@/lib/packages';
 import { slotOccursOn } from '@/lib/schedule';
 import { familySuggestions } from '@/lib/families';
 import { slotConflicts } from '@/lib/groups';
@@ -428,5 +428,35 @@ describe('upis časa', () => {
       status: 'held', note: 'Nadoknada', marksChanged: true, actorId: 'ana', at,
     });
     expect(sessionAuditView(row)).toEqual({ entered: { by: 'ana', at }, changed: null });
+  });
+});
+
+describe('pregled paketa po učenicima', () => {
+  const b = (o: Partial<Parameters<typeof packageOverview>[0][number]>) => ({ student_id: 's1', group_id: 'g1', name: 'Ana A', group: 'Klavir', total: 10, remaining: 5, expired: false, expires_at: '2027-02-01', paid_at: '2026-12-01', ...o });
+
+  it('sabira pakete koji važe i ne broji istekle', () => {
+    const rows = packageOverview([b({}), b({ remaining: 10, expires_at: '2027-04-01', paid_at: null }), b({ remaining: 3, expired: true, expires_at: '2026-11-01' })], []);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: 'active', total: 20, remaining: 15, expires_at: '2027-04-01', unpaid: true });
+  });
+
+  it('paket bez roka znači da red nema rok', () => {
+    expect(packageOverview([b({}), b({ expires_at: null })], [])[0].expires_at).toBeNull();
+  });
+
+  it('istekao paket i učenik bez paketa idu na kraj, ostali od najmanje preostalih', () => {
+    const rows = packageOverview(
+      [b({ student_id: 's1', name: 'Ana A', remaining: 4 }), b({ student_id: 's2', name: 'Bojan B', remaining: 1 }), b({ student_id: 's3', name: 'Ceca C', expired: true, expires_at: '2026-10-01' })],
+      [
+        { student_id: 's1', group_id: 'g1', name: 'Ana A', group: 'Klavir' },
+        { student_id: 's4', group_id: 'g1', name: 'Ana Z', group: 'Klavir' },
+      ],
+    );
+    expect(rows.map((r) => [r.student_id, r.status])).toEqual([['s2', 'active'], ['s1', 'active'], ['s4', 'none'], ['s3', 'expired']]);
+    expect(rows[3]).toMatchObject({ remaining: 0, total: 0, expires_at: '2026-10-01', unpaid: false });
+  });
+
+  it('isti učenik u dve grupe ima dva reda', () => {
+    expect(packageOverview([b({}), b({ group_id: 'g2', group: 'Gitara' })], [])).toHaveLength(2);
   });
 });

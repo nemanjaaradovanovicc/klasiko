@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { PageHeader, Card, Field, Flash, Badge, Select } from '@/components/ui';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import { packageBalances, type Balance } from '@/lib/packages-db';
-import { hasNextPackage, packageReminderText, shouldRemindPackage } from '@/lib/packages';
+import { hasNextPackage, packageOverview, packageReminderText, shouldRemindPackage } from '@/lib/packages';
 import { dateSr, formatMoney, fullName, moneyCurrency, todayISO } from '@/lib/format';
 import { parentUrl } from '@/lib/parent';
 import { ConfirmButton } from '@/components/confirm';
@@ -72,6 +72,21 @@ export default async function PackagesPage({ searchParams }: { searchParams: Pro
   }
   const options = grs.flatMap((g) => (byGroup.get(g.id) ?? []).map((st) => ({ value: `${g.id}:${st.id}`, label: `${g.name} · ${st.name}` })));
 
+  const groupName = new Map(grs.map((g) => [g.id, g.name]));
+  const packageGroups = new Set(grs.filter((g) => g.fee_type === 'package' && !g.drop_in).map((g) => g.id));
+  const memberKeys = new Set(mem.map((m) => `${m.student_id}:${m.group_id}`));
+  const dropSet = new Set(dropIds);
+  // Istekao paket se prikazuje samo dok je učenik još u toj grupi, da stari paketi ne stoje zauvek u pregledu.
+  const overview = packageOverview(
+    balances,
+    mem.filter((m) => packageGroups.has(m.group_id)).map((m) => ({ student_id: m.student_id, group_id: m.group_id, name: fullName(m.students!), group: groupName.get(m.group_id) ?? '' })),
+  ).filter((r) => r.status !== 'expired' || memberKeys.has(`${r.student_id}:${r.group_id}`) || dropSet.has(r.group_id));
+  const overviewGroups = [...new Map(overview.map((r) => [r.group_id, r.group])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'sr'));
+  const overviewShown = sp.grupa ? overview.filter((r) => r.group_id === sp.grupa) : overview;
+  const withPackage = overviewShown.filter((r) => r.status === 'active');
+  const without = overviewShown.filter((r) => r.status !== 'active');
+  const lowCount = withPackage.filter((r) => r.remaining <= 1).length;
+
   const shown = sp.grupa ? balances.filter((b) => b.group_id === sp.grupa) : balances;
   const grouped = new Map<string, Balance[]>();
   for (const b of shown) grouped.set(b.id, [...(grouped.get(b.id) ?? []), b]);
@@ -89,6 +104,57 @@ export default async function PackagesPage({ searchParams }: { searchParams: Pro
         subtitle={ctx.isOwner ? 'Katalog, kupovina i datumi uplate' : 'Uplata i istek za tvoje učenike'}
       />
       <Flash ok={sp.ok ? (OK[sp.ok] ?? sp.ok) : undefined} err={sp.err ?? loadError ?? undefined} />
+
+      <div id="stanje" className="mb-6 scroll-mt-4">
+        <Card title="Stanje paketa po učenicima">
+          {overview.length === 0 ? (
+            <p className="text-[14px] font-semibold text-mut">Još nema učenika sa paketom.</p>
+          ) : (
+            <>
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+                <p className="text-[14px] font-semibold text-ink-2">
+                  Sa paketom: <b className="text-ink">{withPackage.length}</b>
+                  {' · '}ostao 1 čas ili nijedan: <b className={lowCount ? 'text-coral-dark' : 'text-ink'}>{lowCount}</b>
+                  {' · '}bez važećeg paketa: <b className="text-ink">{without.length}</b>
+                </p>
+                {overviewGroups.length > 1 && (
+                  <form method="get" action="/paketi#stanje" className="flex items-center gap-2">
+                    <select name="grupa" defaultValue={sp.grupa ?? ''} aria-label="Grupa" className="input h-9 py-1 text-sm">
+                      <option value="">Sve grupe</option>
+                      {overviewGroups.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                    </select>
+                    <button className="btn btn-sm btn-soft">Prikaži</button>
+                  </form>
+                )}
+              </div>
+              {overviewShown.length === 0 ? (
+                <p className="text-[14px] font-semibold text-mut">U ovoj grupi nema učenika sa paketom.</p>
+              ) : (
+                <ul className="flex flex-col divide-y divide-line">
+                  {overviewShown.map((r, i) => (
+                    <li key={`${r.student_id}:${r.group_id}`} className={`flex items-center justify-between gap-3 py-2.5 ${i > 0 && r.status !== 'active' && overviewShown[i - 1].status === 'active' ? 'mt-3 border-t-2' : ''}`}>
+                      <div className="min-w-0">
+                        <Link href={`/ucenici/${r.student_id}`} className="block truncate font-bold text-ink hover:text-brand">{r.name}</Link>
+                        <div className="truncate text-[12px] font-semibold text-mut">
+                          {r.group}
+                          {r.status === 'active' && (r.expires_at ? ` · važi do ${dateSr(r.expires_at)}` : ' · bez roka')}
+                          {r.status === 'expired' && r.expires_at ? ` · istekao ${dateSr(r.expires_at)}` : ''}
+                          {r.unpaid && <span className="text-coral-dark"> · uplata nije evidentirana</span>}
+                        </div>
+                      </div>
+                      {r.status === 'active' ? (
+                        <Badge tone={r.remaining <= 1 ? 'coral' : 'ok'}>{r.remaining === 0 ? `nema časova (od ${r.total})` : `ostalo ${r.remaining} od ${r.total}`}</Badge>
+                      ) : (
+                        <Badge tone="gray">{r.status === 'expired' ? 'istekao' : 'nema paket'}</Badge>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </Card>
+      </div>
 
       {ctx.isOwner && (
         <Card title="Katalog paketa" className="mb-6">
