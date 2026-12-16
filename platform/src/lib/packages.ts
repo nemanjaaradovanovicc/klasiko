@@ -75,3 +75,57 @@ export function packageReminderText(o: {
     `Ako ste već uplatili, zanemarite poruku. Hvala! ${o.school}`,
   ].filter(Boolean).join('\n\n');
 }
+
+// Pregled svih učenika: jedan red po učeniku i grupi. Zbir svih paketa koji još važe; istekao ili bez paketa idu na kraj.
+export type OverviewBalance = { student_id: string; group_id: string; name: string; group: string; total: number; remaining: number; expired: boolean; expires_at: string | null; paid_at: string | null };
+export type OverviewMember = { student_id: string; group_id: string; name: string; group: string };
+export type OverviewRow = {
+  student_id: string;
+  group_id: string;
+  name: string;
+  group: string;
+  status: 'active' | 'expired' | 'none';
+  total: number;
+  remaining: number;
+  expires_at: string | null;
+  unpaid: boolean;
+};
+
+export function packageOverview(balances: OverviewBalance[], packageMembers: OverviewMember[]): OverviewRow[] {
+  const byKey = new Map<string, OverviewBalance[]>();
+  for (const b of balances) {
+    const key = `${b.student_id}:${b.group_id}`;
+    byKey.set(key, [...(byKey.get(key) ?? []), b]);
+  }
+  const rows: OverviewRow[] = [];
+  for (const list of byKey.values()) {
+    const first = list[0];
+    const live = list.filter((b) => !b.expired);
+    const pool = live.length ? live : list;
+    const ends = pool.map((b) => b.expires_at);
+    rows.push({
+      student_id: first.student_id,
+      group_id: first.group_id,
+      name: first.name,
+      group: first.group,
+      status: live.length ? 'active' : 'expired',
+      total: live.reduce((a, b) => a + b.total, 0),
+      remaining: live.reduce((a, b) => a + b.remaining, 0),
+      expires_at: live.length && ends.includes(null) ? null : ends.filter((d): d is string => !!d).sort().at(-1) ?? null,
+      unpaid: live.some((b) => !b.paid_at),
+    });
+  }
+  const seen = new Set(byKey.keys());
+  for (const m of packageMembers) {
+    const key = `${m.student_id}:${m.group_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ student_id: m.student_id, group_id: m.group_id, name: m.name, group: m.group, status: 'none', total: 0, remaining: 0, expires_at: null, unpaid: false });
+  }
+  const rank = { active: 0, expired: 1, none: 1 } as const;
+  return rows.sort((a, b) =>
+    rank[a.status] - rank[b.status]
+    || (a.status === 'active' ? a.remaining - b.remaining : 0)
+    || a.name.localeCompare(b.name, 'sr')
+    || a.group.localeCompare(b.group, 'sr'));
+}
