@@ -16,7 +16,7 @@ import { promoteFromWaitlist, removeFromWaitlist } from '../actions';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import { inferLessonType, LESSON_KIND_LABEL } from '@/lib/lessons';
 
-const OK: Record<string, string> = { '1': 'Sačuvano.', nova: 'Grupa je napravljena. Dodaj učenike i termine.', termin: 'Termin je dodat u raspored.', izmena: 'Termin je izmenjen. Već upisani časovi ostaju na starom datumu.', clanovi: 'Učenici su dodati.', cekanje: 'Grupa je popunjena, pa su učenici bez mesta na listi čekanja.' };
+const OK: Record<string, string> = { '1': 'Sačuvano.', nova: 'Grupa je napravljena. Dodaj učenike i termine.', termin: 'Termin je dodat u raspored.', izmena: 'Termin je izmenjen. Već upisani časovi ostaju na starom datumu.', clanovi: 'Učenici su dodati.', slobodno: 'Termin je slobodan u rasporedu. Grupa je u arhivi.', cekanje: 'Grupa je popunjena, pa su učenici bez mesta na listi čekanja.' };
 
 export default async function GroupPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; err?: string; mesec?: string; termin?: string }> }) {
   const ctx = await requireOrg();
@@ -66,7 +66,18 @@ export default async function GroupPage({ params, searchParams }: { params: Prom
         <div className="flex flex-col gap-6">
           <Card title={`Učenici (${mem.length})`}>
             {mem.length === 0 ? (
-              <p className="text-[14px] font-semibold text-mut">U grupi još nema učenika.</p>
+              <>
+                <p className="text-[14px] font-semibold text-mut">U grupi nema učenika.</p>
+                {ctx.isOwner && g.active && !g.drop_in && sl.length > 0 && waitList.length === 0 && (
+                  <form action={setGroupActive} className="mt-3 flex flex-col items-start gap-2 rounded-xl bg-soft p-3">
+                    <input type="hidden" name="id" value={g.id} />
+                    <input type="hidden" name="active" value="0" />
+                    <input type="hidden" name="ok" value="slobodno" />
+                    <p className="text-[13px] font-semibold text-ink-2">Termin ove grupe je i dalje zauzet u rasporedu. Ako se ovi časovi više ne drže, premesti grupu u arhivu. Istorija prisustva ostaje sačuvana.</p>
+                    <button className="btn btn-sm">Oslobodi termin</button>
+                  </form>
+                )}
+              </>
             ) : (
               <ul className="flex flex-col divide-y divide-line">
                 {mem.map((m) => (

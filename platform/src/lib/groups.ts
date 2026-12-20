@@ -32,3 +32,38 @@ export function slotConflicts(slot: Omit<SlotLike, 'group_name'>, others: SlotLi
   }
   return out;
 }
+
+export type GroupSlot = { weekday: number; start_time: string; end_time: string; recurrence: string | null };
+export type StudentGroup = {
+  id: string;
+  name: string;
+  active: boolean;
+  drop_in: boolean;
+  group_members: { student_id: string; students: { active: boolean } | null }[];
+  group_waitlist: { student_id: string }[];
+  schedule_slots: GroupSlot[];
+};
+
+// Grupe koje posle ispisa ovog učenika ostaju prazne, a i dalje drže termin u rasporedu.
+// Otvorena grupa nema stalne članove, a kod liste čekanja na mesto dolazi sledeći učenik, pa se te grupe ne diraju.
+export function groupsLeftEmpty<T extends StudentGroup>(groups: T[], studentId: string): T[] {
+  return groups.filter((g) =>
+    g.active && !g.drop_in && g.schedule_slots.length > 0
+    && !g.group_members.some((m) => m.student_id !== studentId && m.students?.active)
+    && !g.group_waitlist.some((w) => w.student_id !== studentId));
+}
+
+export async function loadStudentGroups(db: SupabaseClient, orgId: string, studentId: string): Promise<StudentGroup[]> {
+  const { data: mine, error } = await db.from('group_members').select('group_id').eq('student_id', studentId).eq('org_id', orgId);
+  if (error) throw new Error(error.message);
+  const ids = (mine ?? []).map((m) => m.group_id as string);
+  if (!ids.length) return [];
+  const { data, error: gErr } = await db
+    .from('groups')
+    .select('id, name, active, drop_in, group_members(student_id, students(active)), group_waitlist(student_id), schedule_slots(weekday, start_time, end_time, recurrence)')
+    .eq('org_id', orgId)
+    .in('id', ids)
+    .order('name');
+  if (gErr) throw new Error(gErr.message);
+  return (data ?? []) as unknown as StudentGroup[];
+}
