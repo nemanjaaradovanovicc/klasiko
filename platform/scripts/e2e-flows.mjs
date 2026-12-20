@@ -322,6 +322,47 @@ const teacher = new Browser();
   ok(noMoney.path === '/' && !noMoney.text.includes('Očekivano'), 'predavač ne vidi uplate', noMoney.path);
 }
 
+section('Ispis učenika i slobodan termin');
+{
+  const clean = (t) => t.replace(/<!-- -->/g, '');
+  const mkGroup = async (name, weekday) => (await owner.call('createGroup', form({ name, teacher_id: teacherProfile.id, fee_type: 'manual', weekday, start_time: '12:00', end_time: '12:45' }))).redirect.match(/grupe\/([\w-]+)/)[1];
+  const solo = await mkGroup('Klavir Iva', '3');
+  const pair = await mkGroup('Klavir duo', '4');
+  const iva = await student('Iva', 'Ispisana', { group_id: solo });
+  const una = await student('Una', 'Ostaje', { group_id: pair });
+  await owner.call('addToGroup', form({ student_id: iva.id, group_id: pair }));
+  const future = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+  await owner.call('saveAttendance', { groupId: solo, date: `${period}-01`, startTime: '12:00', status: 'held', note: '', marks: { [iva.id]: 'present' } });
+  await owner.call('scheduleIndividualMakeup', form({ student_id: iva.id, group_id: pair, date: future, start_time: '09:00' }));
+  ok((await rest(`sessions?makeup_student_id=eq.${iva.id}&status=eq.planned`)).length === 1, 'dodatni čas je zakazan');
+  const card = clean((await owner.get(`/ucenici/${iva.id}`)).text);
+  ok(card.includes(`value="${solo}"`) && /name="free_group"/.test(card) && (card.match(/name="free_group"/g) ?? []).length === 1, 'karton nudi oslobađanje samo termina koji ostaje prazan');
+  await teacher.call('setStudentActive', form({ id: iva.id, active: '0', free_group: solo }));
+  ok((await rest(`students?id=eq.${iva.id}&select=active`))[0].active === true, 'predavač ne može da ispiše učenika');
+  // I kad neko pošalje grupu u kojoj ima drugih učenika, server je ne dira.
+  const out = await owner.call('setStudentActive', form({ id: iva.id, active: '0', free_group: [solo, pair] }));
+  ok(out.redirect?.includes('ok=ispisan_termin'), 'učenik je ispisan', out.redirect);
+  const gs = await rest(`groups?id=in.(${solo},${pair})&select=id,active`);
+  ok(gs.find((g) => g.id === solo).active === false && gs.find((g) => g.id === pair).active === true, 'prazna grupa je u arhivi, grupa sa drugim učenikom ostaje', gs);
+  ok((await rest(`group_members?student_id=eq.${iva.id}`)).length === 0 && (await rest(`group_members?student_id=eq.${una.id}`)).length === 1, 'ispisan učenik nije ni u jednoj grupi, drugi ostaje');
+  ok((await rest(`sessions?makeup_student_id=eq.${iva.id}`)).length === 0, 'zakazani dodatni čas je otkazan');
+  ok((await rest(`attendance?student_id=eq.${iva.id}`)).length === 1, 'istorija prisustva je sačuvana');
+  const plan = clean((await owner.get('/raspored')).text);
+  ok(!plan.includes('Klavir Iva') && plan.includes('Klavir duo'), 'termin je slobodan u rasporedu');
+  const reuse = await owner.call('createGroup', form({ name: 'Klavir novi', teacher_id: teacherProfile.id, fee_type: 'manual', weekday: '3', start_time: '12:00', end_time: '12:45' }));
+  ok(!q(reuse.redirect).includes('preklapa'), 'novi učenik može u isti termin bez upozorenja', reuse.redirect);
+  // Bez štiklirane kućice grupa ostaje, a raspored i stranica grupe to pokazuju.
+  await owner.call('setStudentActive', form({ id: una.id, active: '0' }));
+  ok(clean((await owner.get('/raspored')).text).includes('Bez učenika'), 'raspored označava termin bez učenika');
+  ok((await owner.get(`/grupe/${pair}`)).text.includes('Oslobodi termin'), 'prazna grupa nudi oslobađanje termina');
+  const free = await owner.call('setGroupActive', form({ id: pair, active: '0', ok: 'slobodno' }));
+  ok(free.redirect?.includes('ok=slobodno') && (await rest(`groups?id=eq.${pair}&select=active`))[0].active === false, 'termin se oslobađa i sa stranice grupe', free.redirect);
+  await owner.call('setStudentActive', form({ id: iva.id, active: '1' }));
+  ok((await rest(`students?id=eq.${iva.id}&select=active`))[0].active === true, 'ispisan učenik može da se vrati');
+  await rest(`students?id=in.(${iva.id},${una.id})`, { method: 'DELETE' });
+  await rest(`groups?id=in.(${solo},${pair},${reuse.redirect.match(/grupe\/([\w-]+)/)[1]})`, { method: 'DELETE' });
+}
+
 section('Probni časovi');
 {
   const clean = (t) => t.replace(/<!-- -->/g, '');

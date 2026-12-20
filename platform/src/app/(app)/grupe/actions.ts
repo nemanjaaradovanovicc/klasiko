@@ -108,7 +108,7 @@ export async function setGroupActive(fd: FormData) {
   const supabase = await createClient();
   const { error } = await supabase.from('groups').update({ active: fd.get('active') === '1' }).eq('id', id).eq('org_id', ctx.org.id);
   revalidatePath('/grupe');
-  redirect(`/grupe/${id}?${error ? 'err=' + encodeURIComponent(error.message) : 'ok=1'}`);
+  redirect(`/grupe/${id}?${error ? 'err=' + encodeURIComponent(error.message) : fd.get('ok') === 'slobodno' ? 'ok=slobodno' : 'ok=1'}`);
 }
 
 export async function deleteGroup(fd: FormData) {

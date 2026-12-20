@@ -23,6 +23,12 @@ Predavač radi samo sa grupama koje predaje (on je predavač grupe) i sa učenic
 
 Pravila su i u bazi (migracija 013), ne samo u ekranima.
 
+## Ispis učenika i slobodan termin
+
+Vlasnik na kartonu učenika klikne „Ispiši učenika”. Učenik izlazi iz grupa, zakazane nadoknade se otkazuju, a istorija uplata i prisustva ostaje. Ako je bio jedini u grupi (individualni čas), štiklirana kućica „Oslobodi termin” premešta tu grupu u arhivu, pa je termin slobodan u Rasporedu. Grupa sa drugim učenicima ili listom čekanja se ne dira.
+
+Termini koji su ranije ostali prazni imaju u Rasporedu oznaku „Bez učenika”. Klik na termin, pa „Oslobodi termin”.
+
 ## Rad bez mejla
 
 Aplikacija radi bez naloga za slanje mejlova. Dok `RESEND_API_KEY` i `EMAIL_FROM` nisu upisani u Vercel:

@@ -7,7 +7,7 @@ import { installmentPlan } from '@/lib/charges';
 import { allocateUsage, packageOverview, expiryAfterCancellations, packageBalance, packageReminderText, shouldRemindPackage, suggestedExpiry } from '@/lib/packages';
 import { slotOccursOn } from '@/lib/schedule';
 import { familySuggestions } from '@/lib/families';
-import { slotConflicts } from '@/lib/groups';
+import { groupsLeftEmpty, slotConflicts, type StudentGroup } from '@/lib/groups';
 import { familyReference, ipsPayload, studentReference } from '@/lib/ips';
 import { trialReminderDue } from '@/lib/billing';
 import { isTrialOutcome, trialStats, trialsByTeacher } from '@/lib/trials';
@@ -174,6 +174,24 @@ describe('porodice i termini', () => {
   it('dva termina svake druge nedelje se ne preklapaju ako padaju u suprotne nedelje', () => {
     expect(slotConflicts({ ...bi, anchor_date: '2026-11-08' }, [{ ...bi, anchor_date: '2026-11-15', group_name: 'Stariji' }])).toEqual([]);
     expect(slotConflicts({ ...bi, anchor_date: '2026-11-08' }, [{ ...bi, anchor_date: '2026-11-22', group_name: 'Stariji' }])[0]).toContain('sala');
+  });
+});
+
+describe('termini koji se oslobađaju ispisom', () => {
+  const slot = { weekday: 2, start_time: '17:00:00', end_time: '17:45:00', recurrence: 'weekly' };
+  const member = (student_id: string, active = true) => ({ student_id, students: { active } });
+  const g = (over: Partial<StudentGroup> = {}): StudentGroup => ({ id: 'g', name: 'Klavir Ana', active: true, drop_in: false, group_members: [member('ana')], group_waitlist: [], schedule_slots: [slot], ...over });
+  const ids = (x: StudentGroup) => groupsLeftEmpty([x], 'ana').length;
+  it('grupa u kojoj je samo taj učenik oslobađa termin', () => {
+    expect(ids(g())).toBe(1);
+    expect(ids(g({ group_members: [member('ana'), member('luka', false)] }))).toBe(1);
+  });
+  it('grupa sa drugim učenikom, listom čekanja ili bez termina se ne dira', () => {
+    expect(ids(g({ group_members: [member('ana'), member('luka')] }))).toBe(0);
+    expect(ids(g({ group_waitlist: [{ student_id: 'mina' }] }))).toBe(0);
+    expect(ids(g({ schedule_slots: [] }))).toBe(0);
+    expect(ids(g({ drop_in: true }))).toBe(0);
+    expect(ids(g({ active: false }))).toBe(0);
   });
 });
 

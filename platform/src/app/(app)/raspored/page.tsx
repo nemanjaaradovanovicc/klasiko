@@ -11,11 +11,11 @@ export default async function SchedulePage() {
   const supabase = await createClient();
   const { data } = await supabase
     .from('schedule_slots')
-    .select('id, weekday, start_time, end_time, recurrence, rooms(name), groups!inner(id, name, color, active, profiles(full_name), rooms(name))')
+    .select('id, weekday, start_time, end_time, recurrence, rooms(name), groups!inner(id, name, color, active, drop_in, group_members(student_id), profiles(full_name), rooms(name))')
     .eq('org_id', ctx.org.id)
     .eq('groups.active', true)
     .order('start_time');
-  type S = { id: string; weekday: number; start_time: string; end_time: string; recurrence: string | null; rooms: { name: string } | null; groups: { id: string; name: string; color: string; profiles: { full_name: string } | null; rooms: { name: string } | null } };
+  type S = { id: string; weekday: number; start_time: string; end_time: string; recurrence: string | null; rooms: { name: string } | null; groups: { id: string; name: string; color: string; drop_in: boolean; group_members: { student_id: string }[]; profiles: { full_name: string } | null; rooms: { name: string } | null } };
   const slots = (data ?? []) as unknown as S[];
   const today = isoWeekday(todayISO());
   const days = [1, 2, 3, 4, 5, 6, 7].filter((d) => d <= 5 || slots.some((s) => s.weekday === d));
@@ -43,6 +43,7 @@ export default async function SchedulePage() {
                       <div className="text-[12px] font-extrabold tabular-nums text-mut">{time(s.start_time)}–{time(s.end_time)}{s.recurrence === 'biweekly' ? ' · svake 2. nedelje' : ''}</div>
                       <div className="text-[14px] font-extrabold leading-tight text-ink">{s.groups.name}</div>
                       <div className="mt-0.5 text-[12px] font-semibold text-mut">{[s.rooms?.name ?? s.groups.rooms?.name, s.groups.profiles?.full_name].filter(Boolean).join(' · ')}</div>
+                      {!s.groups.drop_in && s.groups.group_members.length === 0 && <div className="mt-1 text-[12px] font-bold text-coral-dark">Bez učenika</div>}
                     </Link>
                   ))}
                 </div>

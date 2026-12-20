@@ -7,11 +7,12 @@ import { PhotoConsentBanner, QuestionnaireForm, TeacherStudentCard } from './upi
 import { createClient } from '@/lib/supabase/server';
 import { PageHeader, Card, Flash, Badge, Stat } from '@/components/ui';
 import { StudentFields } from '@/components/student-form';
-import { attendanceStats, formatMoney, formatTotals, fullName, dateSr, moneyCurrency, periodLabel, todayISO } from '@/lib/format';
+import { attendanceStats, formatMoney, formatTotals, fullName, dateSr, moneyCurrency, periodLabel, time, todayISO, WEEKDAYS } from '@/lib/format';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import { ConfirmButton, TypedConfirm } from '@/components/confirm';
 import { CLASS_PACKAGE_GROUP_EMBED, packageBalances } from '@/lib/packages-db';
 import { phoneKey, waUrl } from '@/lib/phone';
+import { groupsLeftEmpty, loadStudentGroups } from '@/lib/groups';
 import { distributeAdvance } from '../../uplate/actions';
 import type { Student } from '@/lib/types';
 import { updateStudent, setStudentActive, deleteStudent, addToGroup, removeFromGroup, createParentLink, revokeParentLink, linkFamily, unlinkFamily } from '../actions';
@@ -20,7 +21,7 @@ import { loadStudentLessons, MakeupCard, RecentLessonsCard } from './lessons';
 import { CopyButton } from '@/components/copy-button';
 import { parentUrl } from '@/lib/parent';
 
-const OK: Record<string, string> = { '1': 'Sačuvano.', novi: 'Učenik je dodat.', ispisan: 'Učenik je ispisan i uklonjen iz grupa.', aktivan: 'Učenik je ponovo aktivan.', link: 'Link za roditelje je napravljen. Pošalji ga roditelju.', ugasen: 'Link je poništen i više ne radi.', cekanje: 'Grupa je popunjena, pa je učenik na listi čekanja.', avans: 'Avans je raspoređen na otvorena zaduženja.', paket: 'Paket je dodat.', obrisan: 'Paket je obrisan. Zaduženje, ako postoji, ostaje na Uplatama.', upitnik: 'Upisni upitnik je sačuvan.', nadoknada: 'Nadoknada je zakazana. Vidi se u Prisustvu za taj dan, samo za ovog učenika.', otkazana: 'Nadoknada je otkazana.' };
+const OK: Record<string, string> = { '1': 'Sačuvano.', novi: 'Učenik je dodat.', ispisan: 'Učenik je ispisan i uklonjen iz grupa.', ispisan_termin: 'Učenik je ispisan, a termin je slobodan u rasporedu. Grupa je u arhivi sa celom istorijom.', aktivan: 'Učenik je ponovo aktivan. Dodaj ga u grupu. Ako mu je grupa u arhivi, prvo je vrati na stranici Grupe → Arhiva.', link: 'Link za roditelje je napravljen. Pošalji ga roditelju.', ugasen: 'Link je poništen i više ne radi.', cekanje: 'Grupa je popunjena, pa je učenik na listi čekanja.', avans: 'Avans je raspoređen na otvorena zaduženja.', paket: 'Paket je dodat.', obrisan: 'Paket je obrisan. Zaduženje, ako postoji, ostaje na Uplatama.', upitnik: 'Upisni upitnik je sačuvan.', nadoknada: 'Nadoknada je zakazana. Vidi se u Prisustvu za taj dan, samo za ovog učenika.', otkazana: 'Nadoknada je otkazana.' };
 
 export default async function StudentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; err?: string }> }) {
   const ctx = await requireOrg();
@@ -72,6 +73,8 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
     supabase.from('student_profiles').select('*').eq('student_id', id).eq('org_id', ctx.org.id).maybeSingle(),
   ]);
   if (!s) notFound();
+  // Termini koji ostaju bez ijednog učenika ako se ovaj učenik ispiše.
+  const freeable = s.active ? groupsLeftEmpty(await loadStudentGroups(supabase, ctx.org.id, id), id) : [];
 
   const mem = (members ?? []) as unknown as M[];
   const inGroups = new Set(mem.map((m) => m.group_id));
@@ -108,6 +111,7 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
             <a href={`/ucenici/${s.id}/izvoz`} className="btn btn-soft">Izvoz podataka</a>
             {(s.parent_phone || s.phone) && <a className="btn btn-soft" href={`tel:${s.parent_phone || s.phone}`}>Pozovi</a>}
             {waPhone && <a className="btn btn-soft" href={waUrl(waPhone)} target="_blank" rel="noopener">WhatsApp</a>}
+            {s.active && <a className="btn btn-soft text-coral-dark" href="#ispis">Ispiši učenika</a>}
           </>
         )}
       />
@@ -340,12 +344,19 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
 
           <RecentLessonsCard attList={attList} />
 
-          <Card title="Status">
+          <Card title={s.active ? 'Ispis učenika' : 'Status'}>
+            <div id="ispis" className="scroll-mt-24" />
             <div className="flex flex-wrap gap-2">
-              <form action={setStudentActive}>
+              <form action={setStudentActive} className="flex flex-col items-start gap-3">
                 <input type="hidden" name="id" value={s.id} />
                 <input type="hidden" name="active" value={s.active ? '0' : '1'} />
-                <ConfirmButton message={s.active ? `Ispisati ${fullName(s)}? Učenik izlazi iz grupa, a link za roditelje se gasi.` : `Vratiti ${fullName(s)} u aktivne?`} className={`btn btn-sm ${s.active ? 'btn-danger' : 'btn-soft'}`}>{s.active ? 'Ispiši učenika' : 'Vrati u aktivne'}</ConfirmButton>
+                {freeable.map((g) => (
+                  <label key={g.id} className="flex items-start gap-2 text-[14px] font-semibold text-ink-2">
+                    <input type="checkbox" name="free_group" value={g.id} defaultChecked className="mt-0.5 h-4 w-4 shrink-0 accent-brand" />
+                    <span>Oslobodi termin: <b className="text-ink">{g.name}</b> ({[...g.schedule_slots].sort((a, b) => a.weekday - b.weekday || a.start_time.localeCompare(b.start_time)).map((x) => `${WEEKDAYS[x.weekday].toLowerCase()} ${time(x.start_time)}`).join(', ')}). U grupi nema drugih učenika, pa ide u arhivu.</span>
+                  </label>
+                ))}
+                <ConfirmButton message={s.active ? `Ispisati ${fullName(s)}? Učenik izlazi iz grupa, zakazane nadoknade se otkazuju, a link za roditelje se gasi.` : `Vratiti ${fullName(s)} u aktivne?`} className={`btn btn-sm ${s.active ? 'btn-danger' : 'btn-soft'}`}>{s.active ? 'Ispiši učenika' : 'Vrati u aktivne'}</ConfirmButton>
               </form>
               {!s.active && (
                 <form action={deleteStudent}>
@@ -354,7 +365,7 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
                 </form>
               )}
             </div>
-            <p className="mt-2 text-[12px] font-semibold text-mut">Ispisan učenik ostaje u evidenciji sa istorijom uplata i prisustva.</p>
+            <p className="mt-2 text-[12px] font-semibold text-mut">Ispisan učenik ostaje u evidenciji sa istorijom uplata i prisustva, a možeš ga i vratiti. Nalazi se na stranici Učenici, filter „Ispisani”.</p>
           </Card>
         </div>
       </div>
