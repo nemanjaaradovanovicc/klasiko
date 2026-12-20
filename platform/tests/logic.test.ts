@@ -5,6 +5,7 @@ import { attendanceStats, dateTimeSr, formatMoney, formatTotals, isISODate, pars
 import { fixImportedPhone, intlPhone, phoneKey, waUrl } from '@/lib/phone';
 import { installmentPlan } from '@/lib/charges';
 import { allocateUsage, packageOverview, expiryAfterCancellations, packageBalance, packageReminderText, shouldRemindPackage, suggestedExpiry } from '@/lib/packages';
+import { teacherUnenrollScope } from '@/lib/unenroll';
 import { slotOccursOn } from '@/lib/schedule';
 import { familySuggestions } from '@/lib/families';
 import { groupsLeftEmpty, slotConflicts, type StudentGroup } from '@/lib/groups';
@@ -180,7 +181,7 @@ describe('porodice i termini', () => {
 describe('termini koji se oslobađaju ispisom', () => {
   const slot = { weekday: 2, start_time: '17:00:00', end_time: '17:45:00', recurrence: 'weekly' };
   const member = (student_id: string, active = true) => ({ student_id, students: { active } });
-  const g = (over: Partial<StudentGroup> = {}): StudentGroup => ({ id: 'g', name: 'Klavir Ana', active: true, drop_in: false, group_members: [member('ana')], group_waitlist: [], schedule_slots: [slot], ...over });
+  const g = (over: Partial<StudentGroup> = {}): StudentGroup => ({ id: 'g', name: 'Klavir Ana', active: true, drop_in: false, teacher_id: 't1', group_members: [member('ana')], group_waitlist: [], schedule_slots: [slot], ...over });
   const ids = (x: StudentGroup) => groupsLeftEmpty([x], 'ana').length;
   it('grupa u kojoj je samo taj učenik oslobađa termin', () => {
     expect(ids(g())).toBe(1);
@@ -192,6 +193,24 @@ describe('termini koji se oslobađaju ispisom', () => {
     expect(ids(g({ schedule_slots: [] }))).toBe(0);
     expect(ids(g({ drop_in: true }))).toBe(0);
     expect(ids(g({ active: false }))).toBe(0);
+  });
+});
+
+describe('ispis koji radi predavač', () => {
+  const g = (teacher_id: string | null, active = true) => ({ teacher_id, active });
+  it('učenik samo iz njegovih grupa se ispisuje iz škole', () => {
+    expect(teacherUnenrollScope([g('t1')], [], 't1')).toBe('full');
+    expect(teacherUnenrollScope([g('t1'), g('t2', false)], [g('t1')], 't1')).toBe('full');
+  });
+  it('učenik koji ide ili čeka mesto i kod drugog izlazi samo iz njegovih grupa', () => {
+    expect(teacherUnenrollScope([g('t1'), g('t2')], [], 't1')).toBe('own');
+    expect(teacherUnenrollScope([g('t1'), g(null)], [], 't1')).toBe('own');
+    expect(teacherUnenrollScope([g('t1')], [g('t2')], 't1')).toBe('own');
+  });
+  it('tuđeg učenika ne može', () => {
+    expect(teacherUnenrollScope([g('t2')], [], 't1')).toBe('none');
+    expect(teacherUnenrollScope([g('t1', false)], [], 't1')).toBe('none');
+    expect(teacherUnenrollScope([], [g('t1')], 't1')).toBe('none');
   });
 });
 

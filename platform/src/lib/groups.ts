@@ -39,6 +39,7 @@ export type StudentGroup = {
   name: string;
   active: boolean;
   drop_in: boolean;
+  teacher_id: string | null;
   group_members: { student_id: string; students: { active: boolean } | null }[];
   group_waitlist: { student_id: string }[];
   schedule_slots: GroupSlot[];
@@ -60,7 +61,7 @@ export async function loadStudentGroups(db: SupabaseClient, orgId: string, stude
   if (!ids.length) return [];
   const { data, error: gErr } = await db
     .from('groups')
-    .select('id, name, active, drop_in, group_members(student_id, students(active)), group_waitlist(student_id), schedule_slots(weekday, start_time, end_time, recurrence)')
+    .select('id, name, active, drop_in, teacher_id, group_members(student_id, students(active)), group_waitlist(student_id), schedule_slots(weekday, start_time, end_time, recurrence)')
     .eq('org_id', orgId)
     .in('id', ids)
     .order('name');

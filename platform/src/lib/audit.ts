@@ -26,6 +26,7 @@ export const AUDIT_LABEL: Record<string, string> = {
   'team.email': 'Promenjen email za prijavu',
   'team.name': 'Promenjeno ime člana tima',
   'team.password': 'Postavljena lozinka člana tima',
+  'student.unenroll': 'Učenik je ispisan',
   'student.delete': 'Učenik je trajno obrisan',
   'group.delete': 'Grupa je trajno obrisana',
   'org.export': 'Izvezeni svi podaci škole',

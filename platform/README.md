@@ -15,17 +15,18 @@ Migracija sadrži i jednu izmenu starih podataka: časovi upisani na vlasnika il
 Predavač radi samo sa grupama koje predaje (on je predavač grupe) i sa učenicima iz tih grupa. Pored prisustva, zapažanja i probnih časova sme i:
 
 - **Učenik → „Poslednji časovi” i „Nadoknade”:** vidi časove iz svojih grupa sa beleškom i zapažanjem, zakazuje i otkazuje nadoknadu ili dodatni čas.
+- **Učenik → „Ispiši učenika”:** samo za učenika iz svoje grupe. Ako učenik ide i kod drugog predavača, izlazi samo iz njegovih grupa i ostaje aktivan. Povratak među aktivne i trajno brisanje ostaju vlasniku.
 - **Prisustvo → čas → „Premesti čas” i „Obriši čas”.**
 - **Uplate:** vidi zaduženja učenika iz svojih grupa, evidentira uplatu i menja je u „Detalji” (iznos, datum, način, beleška). Ne briše uplate, ne upisuje avans i ne pravi zaduženja; izvod iz banke i „Ko duguje” ostaju vlasniku.
 - **Obaveštenja → „Izmeni” i „obriši”** za obaveštenja svoje grupe. Obaveštenja „svim roditeljima” menja samo vlasnik.
 - **Grupe → grupa → Termini → „Izmeni”**, ili klik na termin u Rasporedu. Dodavanje i brisanje termina ostaje vlasniku.
 - **Svoje ime:** klik na ime dole levo → „Ime i lozinka”. Sale i imena drugih članova tima menja vlasnik u Podešavanjima.
 
-Pravila su i u bazi (migracija 013), ne samo u ekranima.
+Pravila su i u bazi (migracija 013), ne samo u ekranima. Izuzetak je ispis učenika: baza ga predavaču ne dozvoljava direktno, nego ga radi server posle provere (`src/lib/unenroll.ts`).
 
 ## Ispis učenika i slobodan termin
 
-Vlasnik na kartonu učenika klikne „Ispiši učenika”. Učenik izlazi iz grupa, zakazane nadoknade se otkazuju, a istorija uplata i prisustva ostaje. Ako je bio jedini u grupi (individualni čas), štiklirana kućica „Oslobodi termin” premešta tu grupu u arhivu, pa je termin slobodan u Rasporedu. Grupa sa drugim učenicima ili listom čekanja se ne dira.
+Vlasnik, ili predavač za učenika iz svoje grupe, na kartonu učenika klikne „Ispiši učenika”. Učenik izlazi iz grupa, zakazane nadoknade se otkazuju, a istorija uplata i prisustva ostaje. Ako je bio jedini u grupi (individualni čas), štiklirana kućica „Oslobodi termin” premešta tu grupu u arhivu, pa je termin slobodan u Rasporedu. Grupa sa drugim učenicima ili listom čekanja se ne dira.
 
 Termini koji su ranije ostali prazni imaju u Rasporedu oznaku „Bez učenika”. Klik na termin, pa „Oslobodi termin”.
 

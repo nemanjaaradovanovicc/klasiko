@@ -114,13 +114,14 @@ export function QuestionnaireForm({ student, profile }: { student: Student; prof
 }
 
 export function TeacherStudentCard({
-  s, profile, groups, ok, err, children,
+  s, profile, groups, ok, err, canUnenroll, children,
 }: {
   s: Student;
   profile: StudentProfile | null;
   groups: { id: string; name: string; color: string }[];
   ok?: string;
   err?: string;
+  canUnenroll?: boolean;
   children?: React.ReactNode;
 }) {
   const phone = profile?.messenger_phone || s.parent_phone || s.phone;
@@ -134,6 +135,7 @@ export function TeacherStudentCard({
           <>
             {(s.parent_phone || s.phone) && <a className="btn btn-soft" href={`tel:${s.parent_phone || s.phone}`}>Pozovi</a>}
             {phone && <a className="btn btn-soft" href={waUrl(phone)} target="_blank" rel="noopener">WhatsApp</a>}
+            {canUnenroll && <a className="btn btn-soft text-coral-dark" href="#ispis">Ispiši učenika</a>}
           </>
         )}
       />

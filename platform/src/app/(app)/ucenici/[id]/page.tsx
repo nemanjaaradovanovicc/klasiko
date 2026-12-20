@@ -7,7 +7,7 @@ import { PhotoConsentBanner, QuestionnaireForm, TeacherStudentCard } from './upi
 import { createClient } from '@/lib/supabase/server';
 import { PageHeader, Card, Flash, Badge, Stat } from '@/components/ui';
 import { StudentFields } from '@/components/student-form';
-import { attendanceStats, formatMoney, formatTotals, fullName, dateSr, moneyCurrency, periodLabel, time, todayISO, WEEKDAYS } from '@/lib/format';
+import { attendanceStats, formatMoney, formatTotals, fullName, dateSr, moneyCurrency, periodLabel, todayISO } from '@/lib/format';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import { ConfirmButton, TypedConfirm } from '@/components/confirm';
 import { CLASS_PACKAGE_GROUP_EMBED, packageBalances } from '@/lib/packages-db';
@@ -17,6 +17,7 @@ import { distributeAdvance } from '../../uplate/actions';
 import type { Student } from '@/lib/types';
 import { updateStudent, setStudentActive, deleteStudent, addToGroup, removeFromGroup, createParentLink, revokeParentLink, linkFamily, unlinkFamily } from '../actions';
 import { assignPackage, deletePackagePurchase } from '../../paketi/actions';
+import { UnenrollForm } from './ispis';
 import { loadStudentLessons, MakeupCard, RecentLessonsCard } from './lessons';
 import { CopyButton } from '@/components/copy-button';
 import { parentUrl } from '@/lib/parent';
@@ -31,11 +32,12 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
   if (!canEditStudentRecord(ctx)) {
     const { data: s } = await supabase.from('students').select('*').eq('id', id).eq('org_id', ctx.org.id).maybeSingle<Student>();
     if (!s) notFound();
-    const [flags, profileRes, memRes, lessons] = await Promise.all([
+    const [flags, profileRes, memRes, lessons, studentGroups] = await Promise.all([
       teacherStudentFlags(supabase, ctx.org.id, ctx.userId, id),
       supabase.from('student_profiles').select('*').eq('student_id', id).eq('org_id', ctx.org.id).maybeSingle(),
       supabase.from('group_members').select('group_id, groups(name, color)').eq('student_id', id),
       loadStudentLessons(supabase, ctx.org.id, id),
+      loadStudentGroups(supabase, ctx.org.id, id),
     ]);
     if (!canEditQuestionnaire({ isOwner: false }, { sameOrg: true, ...flags })) notFound();
     type GM = { group_id: string; groups: { name: string; color: string } | { name: string; color: string }[] | null };
@@ -43,10 +45,20 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
       const g = Array.isArray(m.groups) ? m.groups[0] : m.groups;
       return g ? [{ id: m.group_id, name: g.name, color: g.color }] : [];
     });
+    // Ispis samo za učenika iz svoje aktivne grupe. Otvorena grupa daje uvid, ali ne i ispis.
+    const own = studentGroups.filter((g) => g.teacher_id === ctx.userId);
+    const canUnenroll = s.active && own.some((g) => g.active);
     return (
-      <TeacherStudentCard s={s} profile={(profileRes.data ?? null) as StudentProfile | null} groups={groups} ok={sp.ok ? OK[sp.ok] : undefined} err={sp.err}>
+      <TeacherStudentCard s={s} canUnenroll={canUnenroll} profile={(profileRes.data ?? null) as StudentProfile | null} groups={groups} ok={sp.ok ? OK[sp.ok] : undefined} err={sp.err}>
         <MakeupCard studentId={s.id} makeups={lessons.makeups} missed={lessons.missed} groups={groups} today={todayISO()} />
         <RecentLessonsCard attList={lessons.attList} />
+        {canUnenroll && (
+          <Card title="Ispis učenika">
+            <div id="ispis" className="scroll-mt-24" />
+            <UnenrollForm student={s} freeable={groupsLeftEmpty(own, s.id)} message="Učenik izlazi iz tvojih grupa, a zakazane nadoknade kod tebe se otkazuju. Nazad može da ga vrati samo vlasnik škole." />
+            <p className="mt-2 text-[12px] font-semibold text-mut">Ako učenik ide i kod drugog predavača, izlazi samo iz tvojih grupa. Ako ide samo kod tebe, prelazi u ispisane. Istorija prisustva i uplata ostaje sačuvana.</p>
+          </Card>
+        )}
       </TeacherStudentCard>
     );
   }
@@ -347,17 +359,15 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
           <Card title={s.active ? 'Ispis učenika' : 'Status'}>
             <div id="ispis" className="scroll-mt-24" />
             <div className="flex flex-wrap gap-2">
-              <form action={setStudentActive} className="flex flex-col items-start gap-3">
-                <input type="hidden" name="id" value={s.id} />
-                <input type="hidden" name="active" value={s.active ? '0' : '1'} />
-                {freeable.map((g) => (
-                  <label key={g.id} className="flex items-start gap-2 text-[14px] font-semibold text-ink-2">
-                    <input type="checkbox" name="free_group" value={g.id} defaultChecked className="mt-0.5 h-4 w-4 shrink-0 accent-brand" />
-                    <span>Oslobodi termin: <b className="text-ink">{g.name}</b> ({[...g.schedule_slots].sort((a, b) => a.weekday - b.weekday || a.start_time.localeCompare(b.start_time)).map((x) => `${WEEKDAYS[x.weekday].toLowerCase()} ${time(x.start_time)}`).join(', ')}). U grupi nema drugih učenika, pa ide u arhivu.</span>
-                  </label>
-                ))}
-                <ConfirmButton message={s.active ? `Ispisati ${fullName(s)}? Učenik izlazi iz grupa, zakazane nadoknade se otkazuju, a link za roditelje se gasi.` : `Vratiti ${fullName(s)} u aktivne?`} className={`btn btn-sm ${s.active ? 'btn-danger' : 'btn-soft'}`}>{s.active ? 'Ispiši učenika' : 'Vrati u aktivne'}</ConfirmButton>
-              </form>
+              {s.active ? (
+                <UnenrollForm student={s} freeable={freeable} message="Učenik izlazi iz grupa, zakazane nadoknade se otkazuju, a link za roditelje se gasi." />
+              ) : (
+                <form action={setStudentActive}>
+                  <input type="hidden" name="id" value={s.id} />
+                  <input type="hidden" name="active" value="1" />
+                  <ConfirmButton message={`Vratiti ${fullName(s)} u aktivne?`} className="btn btn-sm btn-soft">Vrati u aktivne</ConfirmButton>
+                </form>
+              )}
               {!s.active && (
                 <form action={deleteStudent}>
                   <input type="hidden" name="id" value={s.id} />
