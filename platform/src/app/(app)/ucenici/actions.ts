@@ -3,12 +3,14 @@
 import { randomUUID } from 'crypto';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { requireOwner } from '@/lib/auth';
+import { requireOrg, requireOwner } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { newToken } from '@/lib/parent';
 import { isISODate, todayISO } from '@/lib/format';
 import { studentLimitError } from '@/lib/plan';
-import { freeSeats, groupsLeftEmpty, loadStudentGroups } from '@/lib/groups';
+import { freeSeats } from '@/lib/groups';
+import { unenrollStudent } from '@/lib/unenroll';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { norm } from '@/lib/match';
 import { phoneKey } from '@/lib/phone';
 import { fetchAll } from '@/lib/supabase/fetch-all';
@@ -93,44 +95,34 @@ export async function updateStudent(fd: FormData) {
   redirect(`/ucenici/${id}?${error ? 'err=' + encodeURIComponent(error.message) : 'ok=1'}`);
 }
 
+// Ispis radi vlasnik, a i predavač za učenike iz svojih grupa. Povratak u aktivne ostaje vlasniku.
 export async function setStudentActive(fd: FormData) {
-  const ctx = await requireOwner();
+  const ctx = await requireOrg();
   const id = String(fd.get('id'));
   const active = fd.get('active') === '1';
+  if (!ctx.isOwner && active) redirect('/ucenici?err=' + encodeURIComponent('Ispisanog učenika vraća vlasnik škole.'));
   const supabase = await createClient();
   if (active) {
     const limit = await studentLimitError(supabase, ctx.org, 1, ctx.isSuper);
     if (limit) redirect(`/ucenici/${id}?err=` + encodeURIComponent(limit));
+    const { error } = await supabase.from('students').update({ active: true, left_at: null }).eq('id', id).eq('org_id', ctx.org.id);
+    if (error) redirect(`/ucenici/${id}?err=` + encodeURIComponent(error.message));
+    revalidatePath('/ucenici');
+    redirect(`/ucenici/${id}?ok=aktivan`);
   }
-  // Vlasnik štiklira koje termine oslobađa. Server ponovo proverava da grupa zaista ostaje prazna.
-  const wanted = new Set(fd.getAll('free_group').map(String));
-  const toArchive = active || !wanted.size ? [] : groupsLeftEmpty(await loadStudentGroups(supabase, ctx.org.id, id), id).map((g) => g.id).filter((g) => wanted.has(g));
-  const { error } = await supabase.from('students').update({ active, left_at: active ? null : todayISO() }).eq('id', id).eq('org_id', ctx.org.id);
-  if (error) redirect(`/ucenici/${id}?err=` + encodeURIComponent(error.message));
-  if (!active) {
-    const problems: string[] = [];
-    const { error: mErr } = await supabase.from('group_members').delete().eq('student_id', id).eq('org_id', ctx.org.id);
-    if (mErr) problems.push('učenik nije uklonjen iz grupa');
-    // Zakazane nadoknade i dodatni časovi ovog učenika više ne zauzimaju termin. Održani časovi ostaju.
-    const { error: pErr } = await supabase.from('sessions').delete().eq('org_id', ctx.org.id).eq('makeup_student_id', id).eq('status', 'planned').gte('date', todayISO());
-    if (pErr) problems.push('zakazane nadoknade nisu otkazane');
-    if (toArchive.length && !mErr) {
-      const { error: gErr } = await supabase.from('groups').update({ active: false }).in('id', toArchive).eq('org_id', ctx.org.id);
-      if (gErr) problems.push('termin nije oslobođen');
-      else {
-        const { error: sErr } = await supabase.from('sessions').delete().eq('org_id', ctx.org.id).in('group_id', toArchive).eq('status', 'planned').gte('date', todayISO());
-        if (sErr) problems.push('zakazane nadoknade grupe nisu otkazane');
-      }
-    }
-    await supabase.from('group_waitlist').delete().eq('student_id', id).eq('org_id', ctx.org.id);
-    // Ispisan učenik: link za roditelje prestaje da važi.
-    await supabase.from('parent_links').update({ revoked: true }).eq('student_id', id).eq('org_id', ctx.org.id);
-    revalidatePath('/', 'layout');
-    if (problems.length) redirect(`/ucenici/${id}?err=` + encodeURIComponent(`Učenik je ispisan, ali ${problems.join(', ')}. Proveri grupu i raspored.`));
-    redirect(`/ucenici/${id}?ok=${toArchive.length ? 'ispisan_termin' : 'ispisan'}`);
-  }
-  revalidatePath('/ucenici');
-  redirect(`/ucenici/${id}?ok=aktivan`);
+  const { data: st } = await supabase.from('students').select('first_name, last_name').eq('id', id).eq('org_id', ctx.org.id).eq('active', true).maybeSingle();
+  if (!st) redirect('/ucenici?err=' + encodeURIComponent('Učenik nije pronađen ili je već ispisan.'));
+  const res = await unenrollStudent(ctx.isOwner ? supabase : createAdminClient(), ctx.org.id, id, {
+    freeGroups: fd.getAll('free_group').map(String),
+    teacherId: ctx.isOwner ? undefined : ctx.userId,
+  });
+  if ('error' in res) redirect(`/ucenici/${id}?err=` + encodeURIComponent(res.error));
+  await audit({ userId: ctx.userId, email: ctx.email }, 'student.unenroll', { orgId: ctx.org.id, target: `${st.first_name} ${st.last_name}`.trim(), details: { scope: res.scope, freed: res.freed } });
+  revalidatePath('/', 'layout');
+  // Predavač posle ispisa više ne vidi karton, pa ide na spisak.
+  const back = ctx.isOwner ? `/ucenici/${id}` : '/ucenici';
+  if (res.problems.length) redirect(`${back}?err=` + encodeURIComponent(`Učenik je ispisan, ali ${res.problems.join(', ')}. ${ctx.isOwner ? 'Proveri grupu i raspored.' : 'Javi vlasniku škole.'}`));
+  redirect(`${back}?ok=${res.scope === 'own' ? 'ispisan_moje' : 'ispisan'}${res.freed ? '_termin' : ''}`);
 }
 
 export async function deleteStudent(fd: FormData) {

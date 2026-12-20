@@ -10,7 +10,15 @@ import { NO_TEACHER, isWithTeacher, studentsPerTeacher } from '@/lib/students';
 
 export const metadata = { title: 'Učenici' };
 
-export default async function StudentsPage({ searchParams }: { searchParams: Promise<{ q?: string; grupa?: string; status?: string; predavac?: string; ok?: string }> }) {
+const OK: Record<string, string> = {
+  obrisan: 'Učenik je obrisan.',
+  ispisan: 'Učenik je ispisan.',
+  ispisan_termin: 'Učenik je ispisan, a termin je slobodan u rasporedu.',
+  ispisan_moje: 'Učenik više nije u tvojim grupama. I dalje je aktivan, jer ide i kod drugog predavača ili čeka mesto u drugoj grupi.',
+  ispisan_moje_termin: 'Učenik više nije u tvojim grupama, a termin je slobodan u rasporedu. I dalje je aktivan, jer ide i kod drugog predavača ili čeka mesto u drugoj grupi.',
+};
+
+export default async function StudentsPage({ searchParams }: { searchParams: Promise<{ q?: string; grupa?: string; status?: string; predavac?: string; ok?: string; err?: string }> }) {
   const ctx = await requireOrg();
   const sp = await searchParams;
   const supabase = await createClient();
@@ -57,7 +65,7 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
           </>
         )}
       />
-      <Flash ok={sp.ok === 'obrisan' ? 'Učenik je obrisan.' : undefined} />
+      <Flash ok={sp.ok ? OK[sp.ok] : undefined} err={sp.err} />
       {(teachers.length > 0 || unassigned > 0) && (
         <nav className="mb-3 flex flex-wrap items-center gap-2" aria-label="Učenici po predavaču">
           <Link href="/ucenici" className={`btn btn-sm ${teacher ? 'btn-soft' : ''}`}>Svi · {students.length}</Link>

@@ -337,8 +337,6 @@ section('Ispis učenika i slobodan termin');
   ok((await rest(`sessions?makeup_student_id=eq.${iva.id}&status=eq.planned`)).length === 1, 'dodatni čas je zakazan');
   const card = clean((await owner.get(`/ucenici/${iva.id}`)).text);
   ok(card.includes(`value="${solo}"`) && /name="free_group"/.test(card) && (card.match(/name="free_group"/g) ?? []).length === 1, 'karton nudi oslobađanje samo termina koji ostaje prazan');
-  await teacher.call('setStudentActive', form({ id: iva.id, active: '0', free_group: solo }));
-  ok((await rest(`students?id=eq.${iva.id}&select=active`))[0].active === true, 'predavač ne može da ispiše učenika');
   // I kad neko pošalje grupu u kojoj ima drugih učenika, server je ne dira.
   const out = await owner.call('setStudentActive', form({ id: iva.id, active: '0', free_group: [solo, pair] }));
   ok(out.redirect?.includes('ok=ispisan_termin'), 'učenik je ispisan', out.redirect);
@@ -360,6 +358,36 @@ section('Ispis učenika i slobodan termin');
   await owner.call('setStudentActive', form({ id: iva.id, active: '1' }));
   ok((await rest(`students?id=eq.${iva.id}&select=active`))[0].active === true, 'ispisan učenik može da se vrati');
   await rest(`students?id=in.(${iva.id},${una.id})`, { method: 'DELETE' });
+
+  // Predavač: svoj učenik, učenik koji ide i kod drugog, i tuđ učenik.
+  const mine = await mkGroup('Violina Ema', '5');
+  const mine2 = await mkGroup('Violina Filip', '6');
+  const other = (await owner.call('createGroup', form({ name: 'Gitara', fee_type: 'manual', weekday: '5', start_time: '09:00', end_time: '09:45' }))).redirect.match(/grupe\/([\w-]+)/)[1];
+  const ema = await student('Ema', 'Violina', { group_id: mine });
+  const filip = await student('Filip', 'Violina', { group_id: mine2 });
+  await owner.call('addToGroup', form({ student_id: filip.id, group_id: other }));
+  const goran = await student('Goran', 'Gitara', { group_id: other });
+  await owner.call('createParentLink', form({ student_id: filip.id }));
+  await owner.call('scheduleIndividualMakeup', form({ student_id: filip.id, group_id: other, date: future, start_time: '10:00' }));
+  await owner.call('scheduleIndividualMakeup', form({ student_id: filip.id, group_id: mine2, date: future, start_time: '11:00' }));
+  const act = async (id) => (await rest(`students?id=eq.${id}&select=active`))[0].active;
+  const grp = async (id) => (await rest(`groups?id=eq.${id}&select=active`))[0].active;
+  const tcard = clean((await teacher.get(`/ucenici/${ema.id}`)).text);
+  ok(tcard.includes('Ispis učenika') && tcard.includes(`value="${mine}"`), 'predavač na kartonu svog učenika ima ispis i oslobađanje termina');
+  const no = await teacher.call('setStudentActive', form({ id: goran.id, active: '0', free_group: other }));
+  ok((await act(goran.id)) === true && (await grp(other)) === true && (await rest(`group_members?student_id=eq.${goran.id}`)).length === 1, 'predavač ne može da ispiše tuđeg učenika', no.redirect);
+  const t1 = await teacher.call('setStudentActive', form({ id: ema.id, active: '0', free_group: [mine, other] }));
+  ok(t1.redirect === '/ucenici?ok=ispisan_termin' && (await act(ema.id)) === false && (await grp(mine)) === false && (await grp(other)) === true, 'predavač ispisuje svog učenika i oslobađa termin', t1.redirect);
+  const t2 = await teacher.call('setStudentActive', form({ id: filip.id, active: '0', free_group: [mine2, other] }));
+  const left = await rest(`group_members?student_id=eq.${filip.id}&select=group_id`);
+  ok(t2.redirect === '/ucenici?ok=ispisan_moje_termin' && (await act(filip.id)) === true && left.length === 1 && left[0].group_id === other && (await grp(mine2)) === false && (await grp(other)) === true, 'učenik koji ide i kod drugog izlazi samo iz grupa ovog predavača', [t2.redirect, left]);
+  const mk = await rest(`sessions?makeup_student_id=eq.${filip.id}&select=group_id`);
+  ok(mk.length === 1 && mk[0].group_id === other && (await rest(`parent_links?student_id=eq.${filip.id}&revoked=eq.false`)).length === 1, 'nadoknada kod drugog predavača i link za roditelje ostaju', mk);
+  await teacher.call('setStudentActive', form({ id: ema.id, active: '1' }));
+  ok((await act(ema.id)) === false, 'ispisanog učenika ne vraća predavač');
+  ok((await rest(`audit_log?action=eq.student.unenroll&actor_id=eq.${teacherProfile.id}`)).length === 2, 'dnevnik beleži ko je ispisao učenika');
+  await rest(`students?id=in.(${ema.id},${filip.id},${goran.id})`, { method: 'DELETE' });
+  await rest(`groups?id=in.(${mine},${mine2},${other})`, { method: 'DELETE' });
   await rest(`groups?id=in.(${solo},${pair},${reuse.redirect.match(/grupe\/([\w-]+)/)[1]})`, { method: 'DELETE' });
 }
 
